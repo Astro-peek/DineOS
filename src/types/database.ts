@@ -361,6 +361,8 @@ export interface DbOrderIdempotencyKeyRow {
   updated_at: string;
 }
 
+export type OrderItemVoidStatus = 'ACTIVE' | 'PARTIALLY_VOIDED' | 'VOIDED';
+
 export interface DbOrderItemRow {
   id: string;
   restaurant_id: string;
@@ -372,6 +374,23 @@ export interface DbOrderItemRow {
   customization_snapshot: OrderCustomizationSnapshot[];
   special_instructions: string | null;
   total_price_paise: number;
+  voided_quantity?: number;
+  void_status?: OrderItemVoidStatus;
+  created_at: string;
+}
+
+export interface DbOrderItemVoidRow {
+  id: string;
+  restaurant_id: string;
+  order_id: string;
+  order_item_id: string;
+  quantity_voided: number;
+  reason: string;
+  voided_by: string;
+  voided_by_role: MemberRole;
+  manager_override: boolean;
+  idempotency_key: string;
+  inventory_restored: boolean;
   created_at: string;
 }
 
