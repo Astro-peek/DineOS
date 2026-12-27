@@ -45,8 +45,8 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | Method and path | Purpose | Request | Success response | Access |
 |---|---|---|---|---|
 | `GET /api/staff/floor` | Load floor overview | — | tables, orders, alerts | Staff: OWNER, MANAGER, WAITER · ORDERS_VIEW |
-| `GET /api/staff/alerts` | List floor alerts | includeResolved=true optional | {alerts} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
-| `PATCH /api/staff/alerts/[alertId]` | Acknowledge or resolve alert | alertAction | {alert} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
+| `GET /api/staff/alerts` | List floor alerts | includeResolved=true optional | {alerts, currentActor, assignableStaff} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
+| `PATCH /api/staff/alerts/[alertId]` | Acknowledge, resolve, or assign alert | alertAction | {alert} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
 | `POST /api/staff/orders/[orderId]/confirm-cash` | Confirm cash collection | confirmCashPayment optional | payment confirmation result | Staff: OWNER, MANAGER, WAITER · PAYMENTS_CONFIRM_CASH |
 | `GET /api/staff` | List staff and invitations | — | staff workspace | Staff: OWNER, MANAGER · STAFF_MANAGE_FLOOR |
 | `POST /api/staff` | Invite staff | staffInvite | invitation result (201) | Staff: OWNER, MANAGER · STAFF_MANAGE_FLOOR |
@@ -134,7 +134,7 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 Named request schemas below correspond to exports in [schemas.ts](../src/lib/validations/schemas.ts). A question mark means optional. Update endpoints use partial schemas where indicated. Amounts named `Paise` are integer minor units.
 
 - **adjustStock** — `{ movementType: RESTOCK / ADJUSTMENT / WASTAGE; quantityDelta: number; lowStockThreshold?: number [0–…]; notes?: string […–300] }`
-- **alertAction** — `{ action: ACKNOWLEDGE / RESOLVE }`
+- **alertAction** — `{ action: ACKNOWLEDGE / RESOLVE }` or `{ action: ASSIGN; assigneeUserId: uuid; expectedAssigneeId: uuid or null }` (`OWNER`/`MANAGER` with `ALERTS_MANAGE` can assign or reassign unresolved alerts to active eligible members; `WAITER` can only self-assign unassigned, unresolved alerts routed to waiters)
 - **confirmCashPayment** — `{ collectedAmountPaise?: integer (> 0); notes?: string […–300] }`
 - **createBillSplit** — `{ splitType: EQUAL / ITEM_BASED / CUSTOM; participants: array of { participantName: string [1–80]; amountDuePaise?: integer (> 0); items?: array of { orderItemId: uuid; quantityAllocated: number (> 0) } } [2–20 items] }`
 - **createGame** — `{ gameType: TIC_TAC_TOE / TRIVIA / ROCK_PAPER_SCISSORS / CONNECT_FOUR; mode?: SAME_TABLE / CROSS_TABLE = "SAME_TABLE"; invitedTableId?: uuid; displayName?: string [1–40] }`
