@@ -3,14 +3,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Clock, Flame, Minus, Plus, Search, ShoppingBag, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Clock, Flame, Minus, Plus, Search, ShoppingBag, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Modal, Spinner } from '@/components/ui/primitives';
+import {
+  AVAILABILITY_FILTER_OPTIONS,
+  countActiveMenuFilters,
+  countExtraMenuFilters,
+  DEFAULT_MENU_FILTERS,
+  DIETARY_FILTER_OPTIONS,
+  filterMenuItems,
+  getCategoryItemCounts,
+  isPricePresetActive,
+  MENU_PRICE_PRESETS,
+  resolvePriceRange,
+  scopeMenuItemsToRestaurant,
+  type MenuFilterState,
+  type MenuPricePreset,
+} from '@/components/customer/menu-filters';
 import { useToast } from '@/components/ui/Toast';
 import { useCart, type CartCustomization } from '@/contexts/CartContext';
 import { cn, formatINR } from '@/lib/utils';
 
 interface CategoryRow {
   id: string;
+  restaurantId: string;
   name: string;
   description: string | null;
 }
@@ -28,6 +44,7 @@ interface CustomizationRow {
 
 interface MenuItemRow {
   id: string;
+  restaurantId: string;
   categoryId: string;
   name: string;
   description: string | null;
@@ -38,11 +55,13 @@ interface MenuItemRow {
   isAvailable: boolean;
   isPopular: boolean;
   isRecommended: boolean;
+  isArchived?: boolean;
   customizations: CustomizationRow[];
 }
 
 interface MenuPayload {
   restaurant: {
+    id: string;
     name: string;
     slug: string;
     address: string;
@@ -58,14 +77,17 @@ interface MenuPayload {
 
 function DietaryMark({ type }: { type: MenuItemRow['dietaryType'] }) {
   const isVeg = type === 'VEG' || type === 'VEGAN';
+  const label = type === 'NON_VEG' ? 'Non-Veg' : type === 'VEG' ? 'Veg' : type === 'EGG' ? 'Egg' : 'Vegan';
   const color = isVeg ? 'border-emerald-600 text-emerald-600' : type === 'EGG' ? 'border-amber-600 text-amber-600' : 'border-red-600 text-red-600';
   const dot = isVeg ? 'bg-emerald-600' : type === 'EGG' ? 'bg-amber-600' : 'bg-red-600';
   return (
     <span
-      title={type.replace('_', '-')}
+      role="img"
+      aria-label={label}
+      title={label}
       className={cn('inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border', color)}
     >
-      <span className={cn('h-2 w-2 rounded-full', dot)} />
+      <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', dot)} />
     </span>
   );
 }
@@ -78,10 +100,8 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
   const [error, setError] = useState('');
   const [data, setData] = useState<MenuPayload | null>(null);
 
-  const [activeCategory, setActiveCategory] = useState<string>('ALL');
-  const [dietFilter, setDietFilter] = useState<string>('ALL');
-  const [tagFilter, setTagFilter] = useState<'ALL' | 'POPULAR' | 'RECOMMENDED'>('ALL');
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<MenuFilterState>(DEFAULT_MENU_FILTERS);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   // Customization modal state
   const [customTarget, setCustomTarget] = useState<MenuItemRow | null>(null);
@@ -227,24 +247,47 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
     setCustomTarget(null);
   };
 
+  const resetFilters = useCallback(() => {
+    setFilters(DEFAULT_MENU_FILTERS);
+  }, []);
+
+  const togglePricePreset = useCallback((preset: MenuPricePreset) => {
+    setFilters((prev) => {
+      if (isPricePresetActive(prev, preset)) {
+        return { ...prev, minPriceRupees: '', maxPriceRupees: '' };
+      }
+      return {
+        ...prev,
+        minPriceRupees: preset.minRupees,
+        maxPriceRupees: preset.maxRupees,
+      };
+    });
+  }, []);
+
+  const scopedCategories = useMemo(() => {
+    if (!data) return [];
+    return data.categories.filter((cat) => cat.restaurantId === data.restaurant.id);
+  }, [data]);
+
+  const scopedItems = useMemo(() => {
+    if (!data) return [];
+    return scopeMenuItemsToRestaurant(data.items, data.restaurant.id);
+  }, [data]);
+
+  const categoryCounts = useMemo(() => getCategoryItemCounts(scopedItems), [scopedItems]);
+
+  const priceRange = useMemo(
+    () => resolvePriceRange(filters.minPriceRupees, filters.maxPriceRupees),
+    [filters.minPriceRupees, filters.maxPriceRupees]
+  );
+
   const filteredItems = useMemo(() => {
     if (!data) return [];
-    const q = search.trim().toLowerCase();
-    return data.items.filter((item) => {
-      if (activeCategory !== 'ALL' && item.categoryId !== activeCategory) return false;
-      if (dietFilter !== 'ALL' && item.dietaryType !== dietFilter) return false;
-      if (tagFilter === 'POPULAR' && !item.isPopular) return false;
-      if (tagFilter === 'RECOMMENDED' && !item.isRecommended) return false;
-      if (
-        q &&
-        !item.name.toLowerCase().includes(q) &&
-        !(item.description || '').toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [activeCategory, data, dietFilter, search, tagFilter]);
+    return filterMenuItems(data.items, filters, { restaurantId: data.restaurant.id });
+  }, [data, filters]);
+
+  const activeFilterCount = useMemo(() => countActiveMenuFilters(filters), [filters]);
+  const extraFilterCount = useMemo(() => countExtraMenuFilters(filters), [filters]);
 
   const simpleCartEntryByMenuId = useMemo(() => {
     const map = new Map<string, { cartId: string; quantity: number }>();
@@ -307,124 +350,366 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
       </div>
 
       {/* Search & Filters */}
-      <Card className="p-4 space-y-3">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#737373]"
-            strokeWidth={1.75}
-          />
-          <input
-            type="search"
-            aria-label="Search dishes"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search dishes, ingredients, or flavors..."
-            className="h-11 w-full rounded-lg border border-[#171717]/15 bg-white pl-9 pr-3 text-sm text-[#171717] placeholder:text-[#737373] focus:border-[#c2410c] focus:outline-none"
-          />
-        </div>
+      <section aria-label="Search and filter menu">
+        <Card className="p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <div role="search" className="relative flex-1">
+              <label htmlFor="menu-search" className="sr-only">
+                Search dishes by name or description
+              </label>
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#737373]"
+                strokeWidth={1.75}
+              />
+              <input
+                id="menu-search"
+                type="search"
+                aria-label="Search dishes by name or description"
+                value={filters.search}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, search: e.target.value }))
+                }
+                placeholder="Search dishes, ingredients, or flavors..."
+                className="h-11 w-full rounded-lg border border-[#171717]/15 bg-white pl-9 pr-10 text-sm text-[#171717] placeholder:text-[#737373] focus:border-[#c2410c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/25"
+              />
+              {filters.search.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[#737373] hover:bg-[#f4f4f5] hover:text-[#171717] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40"
+                >
+                  <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            { key: 'ALL', label: 'All diets' },
-            { key: 'VEG', label: 'Veg' },
-            { key: 'NON_VEG', label: 'Non-Veg' },
-            { key: 'EGG', label: 'Egg' },
-            { key: 'VEGAN', label: 'Vegan' },
-          ].map((f) => (
             <button
-              key={f.key}
               type="button"
-              onClick={() => setDietFilter(f.key)}
+              aria-expanded={showMoreFilters}
+              aria-controls="menu-extra-filters"
+              onClick={() => setShowMoreFilters((v) => !v)}
               className={cn(
-                'min-h-9 rounded-full border px-3 text-xs font-medium transition-colors',
-                dietFilter === f.key
-                  ? 'border-[#c2410c] bg-[#c2410c] text-white'
-                  : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                'md:hidden inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                extraFilterCount > 0 || showMoreFilters
+                  ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]'
+                  : 'border-[#171717]/15 bg-white text-[#171717] hover:bg-[#f4f4f5]'
               )}
             >
-              {f.label}
+              <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Filters</span>
+              {extraFilterCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#c2410c] px-1 text-[10px] font-semibold text-white tabular-nums">
+                  {extraFilterCount}
+                </span>
+              )}
             </button>
-          ))}
+          </div>
 
-          <span className="mx-1 h-4 w-px bg-[#171717]/10 hidden sm:inline-block" />
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Filter by dietary preference"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {DIETARY_FILTER_OPTIONS.map((f) => {
+                const active = filters.dietaryType === f.key;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        dietaryType: prev.dietaryType === f.key && f.key !== 'ALL' ? 'ALL' : f.key,
+                      }))
+                    }
+                    className={cn(
+                      'min-h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                      active
+                        ? 'border-[#c2410c] bg-[#c2410c] text-white'
+                        : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setTagFilter((t) => (t === 'POPULAR' ? 'ALL' : 'POPULAR'))}
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-[#171717]/10 hidden sm:inline-block" />
+
+            <div
+              role="group"
+              aria-label="Filter by highlights"
+              className="flex flex-wrap items-center gap-2"
+            >
+              <button
+                type="button"
+                aria-pressed={filters.tag === 'POPULAR'}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    tag: prev.tag === 'POPULAR' ? 'ALL' : 'POPULAR',
+                  }))
+                }
+                className={cn(
+                  'inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                  filters.tag === 'POPULAR'
+                    ? 'border-amber-600 bg-amber-50 text-amber-800'
+                    : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                )}
+              >
+                <Flame aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Popular
+              </button>
+              <button
+                type="button"
+                aria-pressed={filters.tag === 'RECOMMENDED'}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    tag: prev.tag === 'RECOMMENDED' ? 'ALL' : 'RECOMMENDED',
+                  }))
+                }
+                className={cn(
+                  'inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                  filters.tag === 'RECOMMENDED'
+                    ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]'
+                    : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                )}
+              >
+                <Sparkles aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Chef&apos;s Picks
+              </button>
+            </div>
+          </div>
+
+          {/* Availability & Price Range (collapsible on mobile, inline on desktop) */}
+          <div
+            id="menu-extra-filters"
             className={cn(
-              'inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors',
-              tagFilter === 'POPULAR'
-                ? 'border-amber-600 bg-amber-50 text-amber-800'
-                : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+              'space-y-3 border-t border-[#171717]/8 pt-3 md:flex md:flex-wrap md:items-end md:justify-between md:gap-4 md:space-y-0',
+              showMoreFilters ? 'block' : 'hidden md:flex'
             )}
           >
-            <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Popular
-          </button>
-          <button
-            type="button"
-            onClick={() => setTagFilter((t) => (t === 'RECOMMENDED' ? 'ALL' : 'RECOMMENDED'))}
-            className={cn(
-              'inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors',
-              tagFilter === 'RECOMMENDED'
-                ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]'
-                : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
-            )}
-          >
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Chef&apos;s Picks
-          </button>
-        </div>
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium uppercase tracking-wide text-[#737373]">
+                Availability
+              </span>
+              <div
+                role="group"
+                aria-label="Filter by availability"
+                className="inline-flex flex-wrap gap-1.5"
+              >
+                {AVAILABILITY_FILTER_OPTIONS.map((opt) => {
+                  const active = filters.availability === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setFilters((prev) => ({ ...prev, availability: opt.key }))
+                      }
+                      className={cn(
+                        'min-h-9 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                        active
+                          ? 'border-[#171717] bg-[#171717] text-white'
+                          : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        {/* Categories */}
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pt-1">
-          <button
-            type="button"
-            onClick={() => setActiveCategory('ALL')}
-            className={cn(
-              'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors',
-              activeCategory === 'ALL'
-                ? 'bg-[#171717] text-white'
-                : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
-            )}
+            <fieldset className="space-y-1.5">
+              <legend className="text-[11px] font-medium uppercase tracking-wide text-[#737373]">
+                Price range (₹)
+              </legend>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {MENU_PRICE_PRESETS.map((preset) => {
+                    const active = isPricePresetActive(filters, preset);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => togglePricePreset(preset)}
+                        className={cn(
+                          'min-h-9 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                          active
+                            ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]'
+                            : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="menu-min-price" className="sr-only">
+                    Minimum price in rupees
+                  </label>
+                  <input
+                    id="menu-min-price"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={filters.minPriceRupees}
+                    onChange={(e) =>
+                      setFilters((prev) => ({ ...prev, minPriceRupees: e.target.value }))
+                    }
+                    placeholder="Min ₹"
+                    aria-invalid={Boolean(priceRange.error)}
+                    aria-describedby={priceRange.error ? 'menu-price-error' : undefined}
+                    className={cn(
+                      'h-9 w-22 rounded-lg border bg-white px-2.5 text-xs text-[#171717] placeholder:text-[#737373] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/25',
+                      priceRange.error
+                        ? 'border-[#dc2626] focus:border-[#dc2626]'
+                        : 'border-[#171717]/15 focus:border-[#c2410c]'
+                    )}
+                  />
+                  <span aria-hidden="true" className="text-xs text-[#737373]">
+                    –
+                  </span>
+                  <label htmlFor="menu-max-price" className="sr-only">
+                    Maximum price in rupees
+                  </label>
+                  <input
+                    id="menu-max-price"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={filters.maxPriceRupees}
+                    onChange={(e) =>
+                      setFilters((prev) => ({ ...prev, maxPriceRupees: e.target.value }))
+                    }
+                    placeholder="Max ₹"
+                    aria-invalid={Boolean(priceRange.error)}
+                    aria-describedby={priceRange.error ? 'menu-price-error' : undefined}
+                    className={cn(
+                      'h-9 w-22 rounded-lg border bg-white px-2.5 text-xs text-[#171717] placeholder:text-[#737373] tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/25',
+                      priceRange.error
+                        ? 'border-[#dc2626] focus:border-[#dc2626]'
+                        : 'border-[#171717]/15 focus:border-[#c2410c]'
+                    )}
+                  />
+                </div>
+              </div>
+              {priceRange.error && (
+                <p id="menu-price-error" role="alert" className="text-xs text-[#dc2626]">
+                  {priceRange.error}
+                </p>
+              )}
+            </fieldset>
+          </div>
+
+          {/* Categories */}
+          <div
+            role="group"
+            aria-label="Filter by category"
+            className="flex gap-2 overflow-x-auto no-scrollbar pt-1"
           >
-            All ({data.items.length})
-          </button>
-          {data.categories.map((cat) => (
             <button
-              key={cat.id}
               type="button"
-              onClick={() => setActiveCategory(cat.id)}
+              aria-pressed={filters.categoryId === 'ALL'}
+              onClick={() => setFilters((prev) => ({ ...prev, categoryId: 'ALL' }))}
               className={cn(
-                'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors',
-                activeCategory === cat.id
+                'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                filters.categoryId === 'ALL'
                   ? 'bg-[#171717] text-white'
                   : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
               )}
             >
-              {cat.name}
+              All ({scopedItems.length})
             </button>
-          ))}
-        </div>
-      </Card>
+            {scopedCategories.map((cat) => {
+              const count = categoryCounts.get(cat.id) ?? 0;
+              const active = filters.categoryId === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilters((prev) => ({ ...prev, categoryId: cat.id }))}
+                  className={cn(
+                    'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                    active
+                      ? 'bg-[#171717] text-white'
+                      : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
+                  )}
+                >
+                  {cat.name} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Result summary & Clear filters */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#171717]/8 pt-2.5">
+            <p role="status" aria-live="polite" className="text-xs text-[#525252]">
+              Showing <span className="font-semibold tabular-nums text-[#171717]">{filteredItems.length}</span> of{' '}
+              <span className="tabular-nums">{scopedItems.length}</span>{' '}
+              {scopedItems.length === 1 ? 'dish' : 'dishes'}
+            </p>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#c2410c] hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40"
+              >
+                <X aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2} />
+                Clear filters ({activeFilterCount})
+              </button>
+            )}
+          </div>
+        </Card>
+      </section>
 
       {/* Menu Grid */}
-      {filteredItems.length === 0 ? (
+      {scopedItems.length === 0 ? (
         <EmptyState
-          title="No dishes match your filters"
-          subtitle="Try clearing the search query or switching dietary filters."
+          title="No menu items available"
+          subtitle="This restaurant has not published any dishes yet."
+        />
+      ) : filteredItems.length === 0 ? (
+        <EmptyState
+          title={priceRange.error ? 'Invalid price range' : 'No dishes match your filters'}
+          subtitle={
+            priceRange.error
+              ? priceRange.error
+              : 'Try adjusting your search or clearing filters to return to the full menu.'
+          }
           action={
-            <Button
-              variant="outline"
-              onClick={() => {
-                setActiveCategory('ALL');
-                setDietFilter('ALL');
-                setTagFilter('ALL');
-                setSearch('');
-              }}
-            >
-              Reset filters
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {priceRange.error && (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      minPriceRupees: '',
+                      maxPriceRupees: '',
+                    }))
+                  }
+                >
+                  Reset price
+                </Button>
+              )}
+              <Button variant="outline" onClick={resetFilters}>
+                Clear filters
+              </Button>
+            </div>
           }
         />
       ) : (
