@@ -1,4 +1,5 @@
 import 'server-only';
+import { z } from 'zod';
 import { notifyOrderCustomer } from '@/services/notifications';
 import type { ActiveMembershipContext } from '@/lib/auth/session';
 import { requireSupabaseDb, unwrapData, unwrapList, unwrapMaybe } from '@/lib/db';
@@ -683,9 +684,15 @@ export async function cancelCustomerOrder(
 export async function listKitchenOrders(
   restaurantId: string,
   view: 'active' | 'history' = 'active',
-  filters?: { status?: string; search?: string },
+  filters?: { status?: string; search?: string; stationId?: string; cursor?: string },
   actor?: ActiveMembershipContext
 ) {
+  const cursor = z.tuple([z.literal(view), z.iso.datetime({ offset: true }), z.uuid()])
+    .optional().safeParse(filters?.cursor?.split('|'));
+  if (!cursor.success) {
+    throw new DomainError('Invalid kitchen queue cursor.', 400);
+  }
+
   const db = requireSupabaseDb();
 
   const restaurant = unwrapMaybe(
@@ -701,17 +708,26 @@ export async function listKitchenOrders(
   const targetStatuses: readonly OrderStatus[] =
     view === 'history' ? KITCHEN_HISTORY_STATUSES : KITCHEN_ACTIVE_STATUSES;
 
-  const orderRows = unwrapList(
-    await db
-      .from('orders')
-      .select('*')
-      .eq('restaurant_id', restaurantId)
-      .in('status', targetStatuses)
-      .order(view === 'history' ? 'updated_at' : 'created_at', { ascending: view !== 'history' })
-      .limit(view === 'history' ? 60 : 100)
-      .returns<DbOrderRow[]>(),
-    'listKitchenOrders'
-  );
+  const history = view === 'history';
+  const column = history ? 'updated_at' : 'created_at';
+  const pageSize = history ? 60 : 100;
+  const query = db.from('orders').select('*')
+    .eq('restaurant_id', restaurantId)
+    .in('status', targetStatuses)
+    .order(column, { ascending: !history })
+    .order('id')
+    .limit(pageSize + 1);
+
+  if (cursor.data) {
+    const [, timestamp, id] = cursor.data;
+    query.or(`${column}.${history ? 'lt' : 'gt'}.${timestamp},and(${column}.eq.${timestamp},id.gt.${id})`);
+  }
+
+  // Advance by orders, even when station visibility or search hides every ticket.
+  const page = unwrapList(await query.returns<DbOrderRow[]>(), 'listKitchenOrders');
+  const orderRows = page.slice(0, pageSize);
+  const last = orderRows.at(-1);
+  const nextCursor = last && page.length > pageSize ? `${view}|${last[column]}|${last.id}` : null;
 
   const orderIds = orderRows.map((o) => o.id);
   const tableIds = Array.from(
@@ -862,6 +878,9 @@ export async function listKitchenOrders(
 
   tickets = tickets.filter(ticket=>!stationManagedOrderIds.has(ticket.id)).concat(stationTickets);
 
+  if (filters?.stationId && filters.stationId !== 'ALL') {
+    tickets = tickets.filter((t) => t.stationId === filters.stationId);
+  }
   if (filters?.status && filters.status !== 'ALL') {
     tickets = tickets.filter((t) => t.status === filters.status);
   }
@@ -879,6 +898,7 @@ export async function listKitchenOrders(
 
   return {
     tickets,
+    nextCursor,
     overdueThresholdMinutes: overdueThreshold,
     stockAlerts,
     stations:visibleStations.map(row=>({id:row.id,name:row.name,isActive:row.is_active})),
