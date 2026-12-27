@@ -198,14 +198,13 @@ export async function updateAlertStatus(
     throw new DomainError('Alert not found.', 404);
   }
 
-  if (existing.status === 'RESOLVED') {
+  const nextStatus = action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
+  if (existing.status === 'RESOLVED' || existing.status === nextStatus) {
     return mapAlert(existing);
   }
 
   const nowIso = new Date().toISOString();
-  const nextStatus = action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
-
-  const updated = unwrapData<DbAlertRow>(
+  const updated = unwrapMaybe(
     await db
       .from('alerts')
       .update({
@@ -219,10 +218,16 @@ export async function updateAlertStatus(
         updated_at: nowIso,
       })
       .eq('id', existing.id)
+      .eq('restaurant_id', actor.restaurantId)
+      .eq('status', existing.status)
       .select('*')
-      .single<DbAlertRow>(),
+      .maybeSingle<DbAlertRow>(),
     'updateAlertStatus'
   );
+
+  if (!updated) {
+    throw new DomainError('Alert changed. Refresh and try again.', 409);
+  }
 
   unwrapVoid(
     await db.from('staff_audit_logs').insert({
