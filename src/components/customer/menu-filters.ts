@@ -1,3 +1,4 @@
+import { localizedField, type Locale, type MenuTranslations } from '@/lib/i18n/locales';
 import { toPaise } from '@/lib/utils';
 import type { DietaryType } from '@/types/database';
 
@@ -44,6 +45,7 @@ export interface MenuFilterableItem {
   categoryId: string;
   name: string;
   description: string | null;
+  translations?: MenuTranslations;
   pricePaise: number;
   dietaryType: DietaryType;
   isAvailable: boolean;
@@ -75,6 +77,8 @@ export const DEFAULT_MENU_FILTERS: MenuFilterState = {
 export interface FilterMenuOptions {
   /** When set, only items matching this exact restaurantId are returned. */
   restaurantId?: string;
+  /** When set, search also matches localized name and description for this locale. */
+  locale?: Locale;
 }
 
 export interface ResolvedPriceRange {
@@ -172,7 +176,22 @@ export function filterMenuItems<T extends MenuFilterableItem>(
     if (query) {
       const nameMatches = item.name.toLowerCase().includes(query);
       const descriptionMatches = (item.description ?? '').toLowerCase().includes(query);
-      if (!nameMatches && !descriptionMatches) {
+      const localizedNameMatches = options.locale
+        ? localizedField(item.name, item.translations, options.locale, 'name')
+            .toLowerCase()
+            .includes(query)
+        : false;
+      const localizedDescriptionMatches = options.locale
+        ? localizedField(item.description, item.translations, options.locale, 'description')
+            .toLowerCase()
+            .includes(query)
+        : false;
+      if (
+        !nameMatches &&
+        !descriptionMatches &&
+        !localizedNameMatches &&
+        !localizedDescriptionMatches
+      ) {
         return false;
       }
     }

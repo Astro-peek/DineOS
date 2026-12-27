@@ -90,9 +90,8 @@ function DietaryMark({ type }: { type: MenuItemRow['dietaryType'] }) {
   return (
     <span
       role="img"
-      aria-label={label}
+      aria-label={`${label} dish`}
       title={label}
-      aria-label={`${type.replace('_', ' ')} dish`}
       className={cn('inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border', color)}
     >
       <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', dot)} />
@@ -111,10 +110,6 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
 
   const [filters, setFilters] = useState<MenuFilterState>(DEFAULT_MENU_FILTERS);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<string>('ALL');
-  const [dietFilter, setDietFilter] = useState<string>('ALL');
-  const [tagFilter, setTagFilter] = useState<'ALL' | 'POPULAR' | 'RECOMMENDED'>('ALL');
-  const [search, setSearch] = useState('');
   const [savedOnly, setSavedOnly] = useState(false);
   const [savedState, setSavedState] = useState<{
     restaurantId: string;
@@ -346,29 +341,13 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
 
   const resetFilters = useCallback(() => {
     setFilters(DEFAULT_MENU_FILTERS);
+    setSavedOnly(false);
   }, []);
 
   const togglePricePreset = useCallback((preset: MenuPricePreset) => {
     setFilters((prev) => {
       if (isPricePresetActive(prev, preset)) {
         return { ...prev, minPriceRupees: '', maxPriceRupees: '' };
-  const filteredItems = useMemo(() => {
-    if (!data) return [];
-    const q = search.trim().toLowerCase();
-    return data.items.filter((item) => {
-      if (activeCategory !== 'ALL' && item.categoryId !== activeCategory) return false;
-      if (dietFilter !== 'ALL' && item.dietaryType !== dietFilter) return false;
-      if (savedOnly && !savedIds.has(item.id)) return false;
-      if (tagFilter === 'POPULAR' && !item.isPopular) return false;
-      if (tagFilter === 'RECOMMENDED' && !item.isRecommended) return false;
-      if (
-        q &&
-        !localizedField(item.name, item.translations, locale, 'name').toLowerCase().includes(q) &&
-        !item.name.toLowerCase().includes(q) &&
-        !localizedField(item.description, item.translations, locale, 'description').toLowerCase().includes(q) &&
-        !(item.description || '').toLowerCase().includes(q)
-      ) {
-        return false;
       }
       return {
         ...prev,
@@ -397,15 +376,22 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
 
   const filteredItems = useMemo(() => {
     if (!data) return [];
-    return filterMenuItems(data.items, filters, { restaurantId: data.restaurant.id });
-  }, [data, filters]);
+    const matching = filterMenuItems(data.items, filters, {
+      restaurantId: data.restaurant.id,
+      locale,
+    });
+    if (!savedOnly) return matching;
+    return matching.filter((item) => savedIds.has(item.id));
+  }, [data, filters, locale, savedOnly, savedIds]);
 
-  const activeFilterCount = useMemo(() => countActiveMenuFilters(filters), [filters]);
+  const activeFilterCount = useMemo(
+    () => countActiveMenuFilters(filters) + (savedOnly ? 1 : 0),
+    [filters, savedOnly]
+  );
   const extraFilterCount = useMemo(() => countExtraMenuFilters(filters), [filters]);
-  }, [activeCategory, data, dietFilter, locale, search, tagFilter, savedOnly, savedIds]);
 
   const unavailableSavedIds = savedOnly && data
-    ? [...savedIds].filter(id => !data.items.some(item => item.id === id))
+    ? [...savedIds].filter(id => !scopedItems.some(item => item.id === id))
     : [];
 
   const simpleCartEntryByMenuId = useMemo(() => {
@@ -480,7 +466,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
           <div className="flex items-center gap-2">
             <div role="search" className="relative flex-1">
               <label htmlFor="menu-search" className="sr-only">
-                Search dishes by name or description
+                {t('menu.search')}
               </label>
               <Search
                 aria-hidden="true"
@@ -490,13 +476,13 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
               <input
                 id="menu-search"
                 type="search"
-                aria-label="Search dishes by name or description"
+                aria-controls="customer-menu-results"
                 value={filters.search}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, search: e.target.value }))
                 }
-                placeholder="Search dishes, ingredients, or flavors..."
-                className="h-11 w-full rounded-lg border border-[#171717]/15 bg-white pl-9 pr-10 text-sm text-[#171717] placeholder:text-[#737373] focus:border-[#c2410c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/25"
+                placeholder={t('menu.searchPlaceholder')}
+                className="h-11 w-full rounded-lg border border-[#171717]/15 bg-white pl-9 pr-10 text-sm text-[#171717] placeholder:text-[#737373] focus:border-[#c2410c] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/25 [&::-webkit-search-cancel-button]:hidden"
               />
               {filters.search.length > 0 && (
                 <button
@@ -510,38 +496,11 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
               )}
             </div>
 
-      <Card className="p-4 space-y-3" >
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#737373]"
-            strokeWidth={1.75}
-          />
-          <input
-            type="search"
-            aria-label={t('menu.search')}
-            aria-controls="customer-menu-results"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('menu.searchPlaceholder')}
-            className="h-11 w-full rounded-lg border border-[#171717]/15 bg-white pl-9 pr-3 text-sm text-[#171717] placeholder:text-[#737373] focus:border-[#c2410c] focus:outline-none"
-          />
-        </div>
-
-        <div role="group" aria-label="Dietary preferences and menu filters" className="flex flex-wrap items-center gap-2">
-          {[
-            { key: 'ALL', label: t('menu.allDiets') },
-            { key: 'VEG', label: t('menu.veg') },
-            { key: 'NON_VEG', label: t('menu.nonVeg') },
-            { key: 'EGG', label: t('menu.egg') },
-            { key: 'VEGAN', label: t('menu.vegan') },
-          ].map((f) => (
             <button
               type="button"
               aria-expanded={showMoreFilters}
               aria-controls="menu-extra-filters"
               onClick={() => setShowMoreFilters((v) => !v)}
-              aria-pressed={dietFilter === f.key}
-              onClick={() => setDietFilter(f.key)}
               className={cn(
                 'md:hidden inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
                 extraFilterCount > 0 || showMoreFilters
@@ -567,6 +526,16 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
             >
               {DIETARY_FILTER_OPTIONS.map((f) => {
                 const active = filters.dietaryType === f.key;
+                const label =
+                  f.key === 'ALL'
+                    ? t('menu.allDiets')
+                    : f.key === 'VEG'
+                    ? t('menu.veg')
+                    : f.key === 'NON_VEG'
+                    ? t('menu.nonVeg')
+                    : f.key === 'EGG'
+                    ? t('menu.egg')
+                    : t('menu.vegan');
                 return (
                   <button
                     key={f.key}
@@ -585,7 +554,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                         : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
                     )}
                   >
-                    {f.label}
+                    {label}
                   </button>
                 );
               })}
@@ -615,7 +584,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                 )}
               >
                 <Flame aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Popular
+                {t('menu.popular')}
               </button>
               <button
                 type="button"
@@ -634,7 +603,24 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                 )}
               >
                 <Sparkles aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Chef&apos;s Picks
+                {t('menu.chefPicks')}
+              </button>
+            </div>
+
+            <div role="group" aria-label="Saved items filter">
+              <button
+                type="button"
+                aria-pressed={savedOnly}
+                onClick={() => setSavedOnly((value) => !value)}
+                className={cn(
+                  'inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
+                  savedOnly
+                    ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]'
+                    : 'border-[#171717]/12 bg-white text-[#525252] hover:bg-[#f4f4f5]'
+                )}
+              >
+                <Heart className="h-3.5 w-3.5" fill={savedOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+                Saved dishes ({savedIds.size})
               </button>
             </div>
           </div>
@@ -772,42 +758,10 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
             aria-label="Filter by category"
             className="flex gap-2 overflow-x-auto no-scrollbar pt-1"
           >
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {t('menu.chefPicks')}
-          </button>
-        </div>
-
-        <div role="group" aria-label="Saved items filter">
-          <button type="button" aria-pressed={savedOnly} onClick={() => setSavedOnly(value => !value)}
-            className={cn('inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors',
-              savedOnly ? 'border-[#c2410c] bg-orange-50 text-[#c2410c]' : 'border-[#171717]/15 bg-white text-[#525252] hover:bg-[#f4f4f5]')}>
-            <Heart className="h-4 w-4" fill={savedOnly ? 'currentColor' : 'none'} aria-hidden="true" />
-            Saved dishes ({savedIds.size})
-          </button>
-        </div>
-
-        {/* Categories */}
-        <div role="group" aria-label="Menu categories" className="flex gap-2 overflow-x-auto pt-1">
-          <button
-            type="button"
-            aria-pressed={activeCategory === 'ALL'}
-            onClick={() => setActiveCategory('ALL')}
-            className={cn(
-              'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors',
-              activeCategory === 'ALL'
-                ? 'bg-[#171717] text-white'
-                : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
-            )}
-          >
-            {t('menu.all', { count: data.items.length })}
-          </button>
-          {data.categories.map((cat) => (
             <button
               type="button"
               aria-pressed={filters.categoryId === 'ALL'}
               onClick={() => setFilters((prev) => ({ ...prev, categoryId: 'ALL' }))}
-              aria-pressed={activeCategory === cat.id}
-              onClick={() => setActiveCategory(cat.id)}
               className={cn(
                 'min-h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c2410c]/40',
                 filters.categoryId === 'ALL'
@@ -815,8 +769,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                   : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
               )}
             >
-              All ({scopedItems.length})
-              {localizedField(cat.name, cat.translations, locale, 'name')}
+              {t('menu.all', { count: scopedItems.length })}
             </button>
             {scopedCategories.map((cat) => {
               const count = categoryCounts.get(cat.id) ?? 0;
@@ -834,7 +787,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                       : 'bg-[#f4f4f5] text-[#525252] hover:text-[#171717]'
                   )}
                 >
-                  {cat.name} ({count})
+                  {localizedField(cat.name, cat.translations, locale, 'name')} ({count})
                 </button>
               );
             })}
@@ -862,6 +815,7 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
       </section>
 
       {/* Menu Grid */}
+      <div id="customer-menu-results">
       {scopedItems.length === 0 ? (
         <EmptyState
           title="No menu items available"
@@ -869,11 +823,21 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
         />
       ) : filteredItems.length === 0 ? (
         <EmptyState
-          title={priceRange.error ? 'Invalid price range' : 'No dishes match your filters'}
+          title={
+            priceRange.error
+              ? 'Invalid price range'
+              : savedOnly
+              ? 'No saved dishes match these filters'
+              : t('menu.noResults')
+          }
           subtitle={
             priceRange.error
               ? priceRange.error
-              : 'Try adjusting your search or clearing filters to return to the full menu.'
+              : savedOnly && !savedState?.authenticated
+              ? 'Sign in to save dishes for future visits.'
+              : savedOnly
+              ? 'Save a dish using the heart icon or clear other filters.'
+              : t('menu.tryClearing')
           }
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -892,30 +856,9 @@ export function CustomerMenuClient({ initialSlug }: { initialSlug?: string }) {
                 </Button>
               )}
               <Button variant="outline" onClick={resetFilters}>
-                Clear filters
+                {t('menu.resetFilters')}
               </Button>
             </div>
-      <p role="status" aria-live="polite" className="sr-only">
-        {filteredItems.length} dishes match the selected filters.
-      </p>
-      <div id="customer-menu-results">
-      {filteredItems.length === 0 ? (
-        <EmptyState
-          title={savedOnly ? 'No saved dishes match these filters' : t('menu.noResults')}
-          subtitle={savedOnly && !savedState?.authenticated ? 'Sign in to save dishes for future visits.' : savedOnly ? 'Save a dish using the heart icon or clear other filters.' : t('menu.tryClearing')}
-          action={
-            <Button
-              variant="outline"
-              onClick={() => {
-                setActiveCategory('ALL');
-                setDietFilter('ALL');
-                setTagFilter('ALL');
-                setSearch('');
-                setSavedOnly(false);
-              }}
-            >
-              {t('menu.resetFilters')}
-            </Button>
           }
         />
       ) : (
