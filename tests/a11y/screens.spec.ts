@@ -55,6 +55,20 @@ async function check(page: Page, screen: (typeof SCREENS)[number]) {
 test.describe('customer', () => {
   test.use({ viewport: MOBILE });
 
+  test('signed-in order updates', async ({ page }) => {
+    await page.route('**/api/customer/favourites**', route => route.fulfill({ json: { authenticated: true, menuItemIds: [] } }));
+    await page.route('**/api/customer/context', route => route.fulfill({
+      json: { ...(api['/api/customer/context'] as object), user: { id: 'diner' } },
+    }));
+    await page.route('**/api/notifications?scope=customer', route => route.fulfill({
+      json: { notifications: [{ id: 'n1', title: 'Order #5', body: 'Preparing', link: '/customer/orders/5', isRead: false }] },
+    }));
+    await page.goto('/customer/menu');
+    await page.getByText('Live updates (1)').click();
+    await expect(page.getByRole('link', { name: /Order #5/ })).toHaveAttribute('href', '/customer/orders/5');
+    await check(page, 'customer-menu');
+  });
+
   test('menu, dish options and cart', async ({ page }) => {
     await page.goto('/customer/menu');
     await expect(page.getByText('Test Biryani')).toBeVisible();

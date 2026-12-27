@@ -1,4 +1,5 @@
 import 'server-only';
+import { notifyOrderCustomer } from '@/services/notifications';
 import type { ActiveMembershipContext } from '@/lib/auth/session';
 import { requireSupabaseDb, unwrapData, unwrapList, unwrapMaybe } from '@/lib/db';
 import { DomainError } from '@/lib/errors';
@@ -349,6 +350,8 @@ export async function placeCustomerOrder(
     };
   }
 
+  await notifyOrderCustomer(rpcRes.order);
+
   for (const ls of rpcRes.lowStockTriggered ?? []) {
     await createOrTouchAlert({
       restaurantId: createdOrder.restaurantId,
@@ -673,6 +676,7 @@ export async function cancelCustomerOrder(
     'rpc_cancel_customer_order'
   );
 
+  await notifyOrderCustomer(updatedRow);
   return mapOrder(updatedRow);
 }
 
@@ -971,6 +975,8 @@ export async function transitionOrderStatus(
   );
 
   const updated = mapOrder(rpcRes.order);
+
+  await notifyOrderCustomer(rpcRes.order);
 
   for (const ls of rpcRes.lowStockTriggered ?? []) {
     await createOrTouchAlert({
