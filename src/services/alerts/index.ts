@@ -184,7 +184,7 @@ export async function updateAlertStatus(
 ) {
   const db = requireSupabaseDb();
 
-  const existing = unwrapMaybe(
+  const readAlert = async () => unwrapMaybe(
     await db
       .from('alerts')
       .select('*')
@@ -194,6 +194,7 @@ export async function updateAlertStatus(
     'findAlertForUpdate'
   );
 
+  const existing = await readAlert();
   if (!existing) {
     throw new DomainError('Alert not found.', 404);
   }
@@ -226,6 +227,8 @@ export async function updateAlertStatus(
   );
 
   if (!updated) {
+    const current = await readAlert();
+    if (current?.status === nextStatus) return mapAlert(current);
     throw new DomainError('Alert changed. Refresh and try again.', 409);
   }
 

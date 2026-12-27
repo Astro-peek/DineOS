@@ -32,7 +32,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it.each(['RESOLVE', 'ACKNOWLEDGE'] as const)('guards both OPEN reads when %s writes first', async first => {
+it.each([
+  ['RESOLVE', 'ACKNOWLEDGE'],
+  ['ACKNOWLEDGE', 'RESOLVE'],
+  ['ACKNOWLEDGE', 'ACKNOWLEDGE'],
+  ['RESOLVE', 'RESOLVE'],
+] as const)('handles concurrent %s and %s requests reading OPEN', async (first, second) => {
   let row = { id: alertId, restaurant_id: member.restaurant_id, status: 'OPEN' };
   const audit: string[] = [];
   const reads: string[] = [];
@@ -55,12 +60,9 @@ it.each(['RESOLVE', 'ACKNOWLEDGE'] as const)('guards both OPEN reads when %s wri
     return Response.json([row]);
   });
 
-  const second = first === 'RESOLVE' ? 'ACKNOWLEDGE' : 'RESOLVE';
   const [winner, loser] = await Promise.all([act(first), act(second, secondUser)]);
-  expect(reads).toEqual(['OPEN', 'OPEN']);
+  expect(reads.slice(0, 2)).toEqual(['OPEN', 'OPEN']);
   expect(winner.status).toBe(200);
-  expect(loser.status).toBe(409);
-  expect(await loser.json()).toEqual({ error: 'Alert changed. Refresh and try again.' });
   expect(writes).toHaveLength(2);
   for (const params of writes) {
     expect(params.get('id')).toBe('eq.' + alertId);
@@ -69,6 +71,13 @@ it.each(['RESOLVE', 'ACKNOWLEDGE'] as const)('guards both OPEN reads when %s wri
   }
   expect(audit).toEqual([first === 'RESOLVE' ? 'ALERT_RESOLVED' : 'ALERT_ACKNOWLEDGED']);
   const original = await winner.json();
+  if (first === second) {
+    expect(loser.status).toBe(200);
+    expect(await loser.json()).toEqual(original);
+    return;
+  }
+  expect(loser.status).toBe(409);
+  expect(await loser.json()).toEqual({ error: 'Alert changed. Refresh and try again.' });
   expect((await act(first, secondUser)).status).toBe(200);
   expect(writes).toHaveLength(2);
 
