@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   BellRing,
+  CalendarDays,
   ClipboardList,
+  Clock3,
   LayoutGrid,
   LogOut,
   ShieldCheck,
@@ -37,10 +39,14 @@ export function StaffShell({
   };
 
   const navItems = [
+    { href: '/staff/schedule', label: 'My schedule', icon: CalendarDays },
     { href: '/staff', label: 'Floor Grid', icon: LayoutGrid },
     { href: '/staff/tables', label: 'Tables', icon: Table2 },
+    { href: '/staff/reservations', label: 'Reservations', icon: CalendarDays },
     { href: '/staff/requests', label: 'Requests', icon: BellRing },
     { href: '/staff/orders', label: 'Orders', icon: ClipboardList },
+    { href: '/staff/attendance', label: 'Attendance', icon: Clock3 },
+    { href: '/notification-preferences', label: 'Notifications', icon: BellRing },
   ];
 
   return (

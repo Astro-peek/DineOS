@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   getValidatedDiningContext: vi.fn(),
   listKitchenOrders: vi.fn(),
   getFloorOverview: vi.fn(),
+  getBoardNotificationPreferences: vi.fn(),
+  listWorkflowNotificationEvents: vi.fn(),
   createMenuItem: vi.fn(),
   listAdminMenuAndCategories: vi.fn(),
 }));
@@ -59,6 +61,11 @@ vi.mock('@/services/tables', () => ({
   getValidatedDiningContext: mocks.getValidatedDiningContext,
 }));
 
+vi.mock('@/services/notifications/preferences-data', () => ({
+  getBoardNotificationPreferences: mocks.getBoardNotificationPreferences,
+  listWorkflowNotificationEvents: mocks.listWorkflowNotificationEvents,
+}));
+
 vi.mock('@/services/orders', () => ({
   listKitchenOrders: mocks.listKitchenOrders,
   getFloorOverview: mocks.getFloorOverview,
@@ -94,6 +101,8 @@ const req = (path: string, init?: RequestInit) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.getBoardNotificationPreferences.mockResolvedValue({});
+  mocks.listWorkflowNotificationEvents.mockResolvedValue([]);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -157,15 +166,18 @@ describe('GET /api/kitchen/orders', () => {
     mocks.requireRestaurantAccess.mockResolvedValue(actor('KITCHEN'));
     mocks.listKitchenOrders.mockResolvedValue({
       tickets: [{ id: 'order-1', status: 'PLACED' }],
+      nextCursor: 'next-page',
       overdueThresholdMinutes: 15,
       stockAlerts: [],
     });
 
     const res = await kitchenOrders(
-      req('/api/kitchen/orders?view=history&status=READY&restaurantId=rest-999')
+      req('/api/kitchen/orders?view=history&status=READY&stationId=grill&cursor=page%2B2&restaurantId=rest-999')
     );
     expect(res.status).toBe(200);
-    expect((await res.json()).tickets).toHaveLength(1);
+    const body = await res.json();
+    expect(body.tickets).toHaveLength(1);
+    expect(body.nextCursor).toBe('next-page');
     expect(mocks.requireRestaurantAccess).toHaveBeenCalledWith(
       ['KITCHEN', 'MANAGER', 'OWNER'],
       PERMISSIONS.ORDERS_VIEW
@@ -173,8 +185,10 @@ describe('GET /api/kitchen/orders', () => {
     // Tenant scope comes from the actor, never the query string.
     expect(mocks.listKitchenOrders).toHaveBeenCalledWith('rest-1', 'history', {
       status: 'READY',
+      stationId: 'grill',
+      cursor: 'page+2',
       search: undefined,
-    });
+    }, actor('KITCHEN'));
   });
 
   it('defaults an unknown view to active', async () => {
@@ -186,7 +200,7 @@ describe('GET /api/kitchen/orders', () => {
     expect(mocks.listKitchenOrders).toHaveBeenCalledWith('rest-1', 'active', {
       status: undefined,
       search: undefined,
-    });
+    }, actor('MANAGER'));
   });
 
   it('rejects unauthenticated and insufficient-permission callers', async () => {

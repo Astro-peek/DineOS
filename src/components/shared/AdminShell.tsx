@@ -13,12 +13,17 @@ import {
   LogOut,
   Menu,
   Package,
+  Truck,
   QrCode,
   Receipt,
+  ScrollText,
   Settings,
   ShoppingBag,
   Star,
   Table2,
+  CalendarDays,
+  CalendarClock,
+  Clock3,
   Users,
   Utensils,
   X,
@@ -39,14 +44,22 @@ const ADMIN_NAV: NavItem[] = [
   { href: '/admin/menu', label: 'Menu items', icon: Utensils },
   { href: '/admin/categories', label: 'Categories', icon: FolderKanban },
   { href: '/admin/tables', label: 'Tables', icon: Table2 },
+  { href: '/admin/reservations', label: 'Reservations', icon: CalendarDays },
   { href: '/admin/qr-management', label: 'QR codes', icon: QrCode },
   { href: '/admin/staff', label: 'Staff & invites', icon: Users },
+  { href: '/admin/attendance', label: 'Attendance', icon: Clock3 },
+  { href: '/admin/schedule', label: 'Staff schedule', icon: CalendarClock },
   { href: '/admin/inventory', label: 'Inventory', icon: Package },
+  { href: '/admin/menu-margins', label: 'Menu margins', icon: BarChart3 },
+  { href: '/admin/procurement', label: 'Suppliers & purchases', icon: Truck },
   { href: '/admin/payments', label: 'Payments', icon: CreditCard },
+  { href: '/admin/payment-reconciliation', label: 'Reconciliation', icon: Receipt },
   { href: '/admin/receipts', label: 'Receipts', icon: Receipt },
   { href: '/admin/feedback', label: 'Feedback', icon: Star },
   { href: '/admin/alerts', label: 'Alerts', icon: Bell },
+  { href: '/notification-preferences', label: 'Notification preferences', icon: Bell },
   { href: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
+  { href: '/admin/audit-logs', label: 'Audit logs', icon: ScrollText, ownerOnly: true },
   { href: '/admin/settings', label: 'Settings', icon: Settings, ownerOnly: true },
 ];
 
@@ -124,7 +137,7 @@ export function AdminShell({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              aria-label={`Notifications (${unreadCount} unread)`}
+              aria-label={`Notifications, ${unreadCount} unread`}
               onClick={() => setNotifOpen((o) => !o)}
               className="relative rounded-md p-1.5 text-[#525252] hover:bg-[#f4f4f5]"
             >

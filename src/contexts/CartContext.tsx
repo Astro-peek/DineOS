@@ -1,8 +1,10 @@
 'use client';
 
+import type { MenuTranslations } from '@/lib/i18n/locales';
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 
 export interface CartCustomization {
+  translations?: MenuTranslations;
   id: string;
   groupName: string;
   optionType: 'VARIANT' | 'ADDON';
@@ -11,7 +13,9 @@ export interface CartCustomization {
 }
 
 export interface CartMenuItem {
+  translations?: MenuTranslations;
   id: string;
+  categoryId?: string;
   name: string;
   pricePaise: number;
   dietaryType: 'VEG' | 'NON_VEG' | 'EGG' | 'VEGAN';
@@ -36,6 +40,7 @@ interface CartContextType {
   updateQuantity: (cartItemId: string, quantity: number) => void;
   updateItemNotes: (cartItemId: string, notes: string) => void;
   clearCart: () => void;
+  replaceItems: (items: Omit<CartItem,'id'>[]) => void;
   subtotalPaise: number;
   itemCount: number;
 }
@@ -145,6 +150,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [updateAndPersist]
   );
 
+  const replaceItems = useCallback((next: Omit<CartItem,'id'>[]) => {
+    updateAndPersist(() => next.map((item,index) => ({...item,id: generateCartItemId(item) + '::reorder-' + index})));
+  }, [updateAndPersist]);
+
   const clearCart = useCallback(() => {
     updateAndPersist(() => []);
   }, [updateAndPersist]);
@@ -169,6 +178,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         updateQuantity,
         updateItemNotes,
         clearCart,
+        replaceItems,
         subtotalPaise,
         itemCount,
       }}

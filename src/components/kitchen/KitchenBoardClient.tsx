@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import type { EffectivePreferences } from '@/services/notifications/preferences';
 import {
   AlertTriangle,
   Check,
@@ -9,11 +11,10 @@ import {
   Flame,
   RefreshCw,
   Search,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { useRestaurantRealtime } from '@/hooks/useRestaurantRealtime';
+import { useNotificationDelivery } from '@/hooks/useNotificationDelivery';
 import { cn, formatDateTime } from '@/lib/utils';
 import {
   canAdvanceTicket,
@@ -35,6 +36,16 @@ interface StockAlertRow {
   title: string;
   description: string;
   createdAt: string;
+}
+
+interface KitchenPage {
+  tickets: KitchenProjectedTicket[];
+  nextCursor: string | null;
+  stations: Array<{ id: string; name: string; isActive: boolean }>;
+  overdueThresholdMinutes: number;
+  stockAlerts: StockAlertRow[];
+  notificationEvents?: Array<{ id: string; type: string; title: string }>;
+  notificationPreferences?: EffectivePreferences;
 }
 
 function playKitchenChime() {
@@ -81,14 +92,12 @@ export function KitchenBoardClient({
   view?: 'active' | 'history';
 }) {
   const { toast } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [tickets, setTickets] = useState<KitchenProjectedTicket[]>([]);
-  const [overdueThreshold, setOverdueThreshold] = useState(15);
-  const [stockAlerts, setStockAlerts] = useState<StockAlertRow[]>([]);
+  const [stationFilter, setStationFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [sortMode, setSortMode] = useState<KitchenTicketSortMode>('oldest');
   const [search, setSearch] = useState('');
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [query, setQuery] = useState('');
+  const deliverNotifications = useNotificationDelivery(playKitchenChime);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [focusedTicketId, setFocusedTicketId] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -97,46 +106,50 @@ export function KitchenBoardClient({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const knownPlacedIdsRef = useRef<Set<string> | null>(null);
-  const loadSeqRef = useRef(0);
-
-  const loadOrders = useCallback(async () => {
-    // Only the latest request may update the board: a slow earlier
-    // response must not overwrite fresher tickets.
-    const seq = ++loadSeqRef.current;
-    try {
-      const res = await fetch(`/api/kitchen/orders?view=${view}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok || seq !== loadSeqRef.current) return;
-
-      const list: KitchenProjectedTicket[] = json.tickets || [];
-      setTickets(list);
-      setOverdueThreshold(json.overdueThresholdMinutes ?? 15);
-      setStockAlerts(json.stockAlerts || []);
-
-      if (view === 'active') {
-        const placedIds = new Set(list.filter((t) => t.status === 'PLACED').map((t) => t.id));
-        if (knownPlacedIdsRef.current !== null && soundEnabled) {
-          for (const id of placedIds) {
-            if (!knownPlacedIdsRef.current.has(id)) {
-              playKitchenChime();
-              break;
-            }
-          }
-        }
-        knownPlacedIdsRef.current = placedIds;
-      }
-    } catch {
-      // Keep showing the last good board; polling/realtime retries.
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
-    }
-  }, [soundEnabled, view]);
-
   useEffect(() => {
-    const timer = setTimeout(() => void loadOrders(), 0);
+    const timer = setTimeout(() => setQuery(search.trim()), 250);
     return () => clearTimeout(timer);
-  }, [loadOrders]);
+  }, [search]);
+
+  const { data, isPending, isError, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } =
+    useInfiniteQuery({
+      queryKey: ['kitchen-orders', restaurantId, view, statusFilter, stationFilter, query],
+      gcTime: 0,
+      initialPageParam: null as string | null,
+      getNextPageParam: (page: KitchenPage) => page.nextCursor,
+      queryFn: async ({ pageParam, signal }): Promise<KitchenPage> => {
+        const params = new URLSearchParams({ view });
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        if (stationFilter !== 'ALL') params.set('stationId', stationFilter);
+        if (query) params.set('search', query);
+        let cursor = pageParam;
+        // Station visibility and filters can leave a whole order page empty.
+        for (;;) {
+          if (cursor) params.set('cursor', cursor);
+          const res = await fetch(`/api/kitchen/orders?${params}`, { cache: 'no-store', signal });
+          if (!res.ok) throw new Error('Could not load kitchen tickets');
+          const page: KitchenPage = await res.json();
+          if (page.tickets.length || !page.nextCursor) return page;
+          cursor = page.nextCursor;
+        }
+      },
+    });
+
+  // Rebuild loaded pages from the beginning with fresh cursors on every refresh.
+  const loadOrders = useCallback(async () => {
+    await refetch({ cancelRefetch: false });
+  }, [refetch]);
+
+  const firstPage = data?.pages[0];
+  const stations = firstPage?.stations ?? [];
+  const overdueThreshold = firstPage?.overdueThresholdMinutes ?? 15;
+  const stockAlerts = firstPage?.stockAlerts ?? [];
+  const criticalAlerts = firstPage?.notificationEvents?.filter(e => e.type === 'ORDER_DELAYED') ?? [];
+  useEffect(() => {
+    if (view === 'active' && firstPage?.notificationPreferences) {
+      deliverNotifications(firstPage.notificationEvents ?? [], firstPage.notificationPreferences);
+    }
+  }, [deliverNotifications, firstPage, view]);
 
   useEffect(() => {
     if (view !== 'active') return;
@@ -146,7 +159,7 @@ export function KitchenBoardClient({
 
   const { connectionMode } = useRestaurantRealtime({
     channelName: `kitchen-${restaurantId}-${view}`,
-    tables: ['orders', 'alerts'],
+    tables: ['orders', 'alerts', 'preparation_station_tickets'],
     filter: `restaurant_id=eq.${restaurantId}`,
     enabled: true,
     enableRealtime: authMethod === 'SUPABASE',
@@ -154,17 +167,27 @@ export function KitchenBoardClient({
     onChange: loadOrders,
   });
 
-  // Stabilised so the keyboard listener below can depend on it (and on
-  // loadOrders, which closes over soundEnabled/view) instead of risking
-  // a stale closure. toast is already a stable useCallback.
+  // JWT RLS may intentionally fail closed for users who belong to multiple
+  // restaurants, even while the realtime channel is connected. A low-frequency
+  // independent refresh keeps their server-authorized station view current.
+  useEffect(() => {
+    const timer = setInterval(() => void loadOrders(), 15000);
+    return () => clearInterval(timer);
+  }, [loadOrders]);
+
   const handleTransition = useCallback(
-    async (orderId: string, nextStatus: OrderStatus) => {
-      setBusyId(orderId);
+    async (ticket: KitchenProjectedTicket, nextStatus: OrderStatus) => {
+      setBusyId(ticket.id);
       try {
-        const res = await fetch(`/api/orders/${orderId}/status`, {
+        const res = await fetch(
+          ticket.stationTicketId
+            ? `/api/kitchen/station-tickets/${ticket.stationTicketId}`
+            : `/api/orders/${ticket.id}/status`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify(ticket.stationTicketId
+            ? { expectedStatus: ticket.status, status: nextStatus }
+            : { status: nextStatus }),
         });
         const json = await res.json();
         if (!res.ok) {
@@ -172,57 +195,50 @@ export function KitchenBoardClient({
           return;
         }
         toast({
-          title: `Order #${json.order.orderNumber} → ${nextStatus}`,
+          title: ticket.stationTicketId
+            ? `${ticket.stationName ?? 'Station'} · Order #${json.order.orderNumber} → ${nextStatus}`
+            : `Order #${json.order.orderNumber} → ${nextStatus}`,
           kind: 'success',
         });
-        await loadOrders();
+        await refetch();
       } finally {
         setBusyId(null);
       }
     },
-    [loadOrders, toast]
+    [refetch, toast]
   );
 
   const filteredTickets = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const visible = tickets.filter((t) => {
-      if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
-      if (
-        q &&
-        !String(t.orderNumber).includes(q) &&
-        !t.tableNumber.toLowerCase().includes(q) &&
-        !t.items.some((i) => i.itemNameSnapshot.toLowerCase().includes(q))
-      ) {
-        return false;
-      }
-      return true;
-    });
-    return sortKitchenTickets(visible, sortMode);
-  }, [search, sortMode, statusFilter, tickets]);
+    const unique = new Map<string, KitchenProjectedTicket>();
+    for (const page of data?.pages ?? []) {
+      for (const ticket of page.tickets) unique.set(ticket.id, ticket);
+    }
+    return sortKitchenTickets([...unique.values()], sortMode);
+  }, [data, sortMode]);
 
   const counts = useMemo(() => {
-    const map: Record<string, number> = { ALL: tickets.length };
-    for (const t of tickets) {
+    const map: Record<string, number> = { ALL: filteredTickets.length };
+    for (const t of filteredTickets) {
       map[t.status] = (map[t.status] ?? 0) + 1;
     }
     return map;
-  }, [tickets]);
+  }, [filteredTickets]);
 
   const filterTabs =
     view === 'active'
       ? [
-          { key: 'ALL', label: `All (${counts.ALL ?? 0})` },
-          { key: 'PLACED', label: `Incoming (${counts.PLACED ?? 0})` },
-          { key: 'ACCEPTED', label: `Accepted (${counts.ACCEPTED ?? 0})` },
-          { key: 'PREPARING', label: `Preparing (${counts.PREPARING ?? 0})` },
-          { key: 'READY', label: `Ready (${counts.READY ?? 0})` },
+          { key: 'ALL', label: 'All' },
+          { key: 'PLACED', label: 'Incoming' },
+          { key: 'ACCEPTED', label: 'Accepted' },
+          { key: 'PREPARING', label: 'Preparing' },
+          { key: 'READY', label: 'Ready' },
         ]
       : [
-          { key: 'ALL', label: `All (${counts.ALL ?? 0})` },
-          { key: 'READY', label: `Ready (${counts.READY ?? 0})` },
-          { key: 'SERVED', label: `Served (${counts.SERVED ?? 0})` },
-          { key: 'COMPLETED', label: `Completed (${counts.COMPLETED ?? 0})` },
-          { key: 'CANCELLED', label: `Cancelled (${counts.CANCELLED ?? 0})` },
+          { key: 'ALL', label: 'All' },
+          { key: 'READY', label: 'Ready' },
+          { key: 'SERVED', label: 'Served' },
+          { key: 'COMPLETED', label: 'Completed' },
+          { key: 'CANCELLED', label: 'Cancelled' },
         ];
 
   // Keyboard shortcuts (see kds-shortcuts.ts for the rules). Enter only
@@ -274,7 +290,7 @@ export function KitchenBoardClient({
           if (view === 'active' && canAdvanceTicket(focused, busyId)) {
             event.preventDefault();
             const next = nextKitchenStatus(focused.status);
-            if (next) void handleTransition(focused.id, next);
+            if (next) void handleTransition(focused, next);
           }
           break;
         case 'refresh':
@@ -303,6 +319,10 @@ export function KitchenBoardClient({
 
   return (
     <div className="space-y-5">
+      {view === 'active' && criticalAlerts.map(alert => (
+        <div key={alert.id} role="alert" className="rounded-lg border border-red-500 bg-red-950 p-3 text-sm text-red-100">{alert.title}</div>
+      ))}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-white">
@@ -337,29 +357,7 @@ export function KitchenBoardClient({
                 : 'Auto-Polling (5s)'}
           </span>
 
-          {view === 'active' && (
-            <button
-              type="button"
-              onClick={() => {
-                const next = !soundEnabled;
-                setSoundEnabled(next);
-                if (next) playKitchenChime();
-              }}
-              className={cn(
-                'inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors',
-                soundEnabled
-                  ? 'border-[#c2410c] bg-[#c2410c]/20 text-orange-200'
-                  : 'border-white/15 bg-white/5 text-[#a1a1a6] hover:text-white'
-              )}
-            >
-              {soundEnabled ? (
-                <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              ) : (
-                <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
-              )}
-              {soundEnabled ? 'Sound On' : 'Sound Off'}
-            </button>
-          )}
+
 
           <button
             type="button"
@@ -430,6 +428,7 @@ export function KitchenBoardClient({
             <button
               key={tab.key}
               type="button"
+              aria-pressed={statusFilter === tab.key}
               onClick={() => setStatusFilter(tab.key)}
               className={cn(
                 'min-h-9 rounded-lg px-3.5 text-xs font-medium transition-colors',
@@ -439,11 +438,25 @@ export function KitchenBoardClient({
               )}
             >
               {tab.label}
+              {data && (statusFilter === tab.key || (statusFilter === 'ALL' && !hasNextPage)) &&
+                ` (${counts[tab.key] ?? 0}${hasNextPage ? '+' : ''})`}
             </button>
           ))}
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {(stations.length > 0 || stationFilter !== 'ALL') && (
+            <select aria-label="Preparation station" value={stationFilter}
+              onChange={event=>setStationFilter(event.target.value)}
+              className="h-10 max-w-44 rounded-lg border border-white/15 bg-[#19191b] px-2.5 text-xs text-white">
+              <option value="ALL">All permitted stations</option>
+              {stations.map(station=>(
+                <option key={station.id} value={station.id}>
+                  {station.name}{station.isActive?'':' (inactive)'}
+                </option>
+              ))}
+            </select>
+          )}
           <label htmlFor="kds-sort" className="text-xs font-medium text-[#a1a1a6]">
             Sort
           </label>
@@ -477,15 +490,22 @@ export function KitchenBoardClient({
         </div>
       </div>
 
-      {loading ? (
+      {isError && (
+        <p role="alert" className="text-sm text-amber-200">
+          Could not load kitchen tickets. Refresh to try again.
+        </p>
+      )}
+      {isPending || query !== search.trim() ? (
         <div className="rounded-xl border border-white/10 bg-[#19191b] p-12 text-center text-sm text-[#a1a1a6]">
           Loading kitchen queue...
         </div>
-      ) : filteredTickets.length === 0 ? (
+      ) : !data ? null : filteredTickets.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/15 bg-[#19191b] p-12 text-center space-y-2">
           <ChefHat className="mx-auto h-8 w-8 text-[#737373]" strokeWidth={1.5} />
           <p className="text-sm font-medium text-white">
-            {view === 'active' ? 'Kitchen queue is clear' : 'No matching ticket history'}
+            {query || statusFilter !== 'ALL' || stationFilter !== 'ALL'
+              ? 'No matching tickets'
+              : view === 'active' ? 'Kitchen queue is clear' : 'No matching ticket history'}
           </p>
           <p className="text-xs text-[#a1a1a6]">
             New table orders appear here automatically as customers place them.
@@ -573,6 +593,11 @@ export function KitchenBoardClient({
                     </div>
                   </div>
 
+                  {ticket.stationName && (
+                    <div className="inline-flex rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-xs font-semibold text-orange-300">
+                      {ticket.stationName} · Order-level: {ticket.orderId ? 'station-managed' : 'legacy'}
+                    </div>
+                  )}
                   <ul className="space-y-2.5">
                     {ticket.items.map((item) => (
                       <li key={item.id} className="rounded-xl bg-white/[0.04] p-3 space-y-1">
@@ -621,8 +646,8 @@ export function KitchenBoardClient({
                       <button
                         type="button"
                         disabled={busyId === ticket.id}
-                        onClick={() => handleTransition(ticket.id, 'ACCEPTED')}
-                        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                        onClick={() => handleTransition(ticket, 'ACCEPTED')}
+                        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                       >
                         <Check className="h-4 w-4" strokeWidth={2} />
                         Accept Order
@@ -633,7 +658,7 @@ export function KitchenBoardClient({
                       <button
                         type="button"
                         disabled={busyId === ticket.id}
-                        onClick={() => handleTransition(ticket.id, 'PREPARING')}
+                        onClick={() => handleTransition(ticket, 'PREPARING')}
                         className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#c2410c] px-4 text-sm font-semibold text-white hover:bg-[#ea580c] disabled:opacity-50"
                       >
                         <Flame className="h-4 w-4" strokeWidth={2} />
@@ -645,8 +670,8 @@ export function KitchenBoardClient({
                       <button
                         type="button"
                         disabled={busyId === ticket.id}
-                        onClick={() => handleTransition(ticket.id, 'READY')}
-                        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                        onClick={() => handleTransition(ticket, 'READY')}
+                        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                       >
                         <Check className="h-4 w-4" strokeWidth={2} />
                         Mark Ready for Pickup
@@ -655,7 +680,9 @@ export function KitchenBoardClient({
 
                     {ticket.status === 'READY' && (
                       <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2.5 text-center text-xs font-medium text-emerald-300">
-                        Waiting for floor staff to serve Table {ticket.tableNumber}
+                        {ticket.stationTicketId && ticket.orderStatus !== 'READY'
+                          ? 'Station finished · Waiting for other preparation stations'
+                          : `Waiting for floor staff to serve Table ${ticket.tableNumber}`}
                       </div>
                     )}
                   </div>
@@ -663,6 +690,18 @@ export function KitchenBoardClient({
               </article>
             );
           })}
+        </div>
+      )}
+      {hasNextPage && query === search.trim() && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            disabled={isFetching}
+            onClick={() => void fetchNextPage()}
+            className="min-h-11 rounded-lg border border-white/15 bg-white/5 px-4 text-sm text-white hover:bg-white/10 disabled:opacity-50"
+          >
+            {isFetchingNextPage ? 'Loading tickets…' : 'Load more tickets'}
+          </button>
         </div>
       )}
     </div>

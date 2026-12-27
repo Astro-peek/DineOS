@@ -3,6 +3,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, EmptyState, Spinner } from '@/components/ui/primitives';
 import { formatINR } from '@/lib/utils';
+import { FinancialSummary } from './financial-summary';
+import { KitchenPreparation } from './kitchen-preparation';
+import { WeekdayDemand } from './weekday-demand';
+import type { aggregateWeekdayDemand } from '@/services/analytics/logic';
+import type { aggregateKitchenPreparation } from '@/services/analytics/kitchen-preparation';
 import {
   analyticsCsvFilename,
   applyAnalyticsLoadResult,
@@ -15,6 +20,8 @@ import {
 } from '@/services/analytics/logic';
 
 interface AnalyticsData {
+  weekdayDemand: ReturnType<typeof aggregateWeekdayDemand> | null;
+  kitchenPreparation: ReturnType<typeof aggregateKitchenPreparation> & { active: Array<{ status: string; count: number }> };
   verifiedRevenuePaise: number;
   totalOrders: number;
   validOrdersCount: number;
@@ -118,6 +125,9 @@ export default function AdminAnalyticsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-medium text-[#171717]">Analytics &amp; revenue</h1>
+          <a href="/admin/analytics/reports" className="rounded-lg border border-[#171717]/10 bg-white px-3 py-1.5 text-xs font-medium text-[#171717]">
+            Schedule email reports
+          </a>
           <p className="text-sm text-[#525252]">
             Computed strictly from verified online payments and confirmed cash collections
           </p>
@@ -200,6 +210,7 @@ export default function AdminAnalyticsPage() {
         <EmptyState title="Analytics unavailable" />
       ) : (
         <>
+          <FinancialSummary />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
@@ -360,6 +371,9 @@ export default function AdminAnalyticsPage() {
               )}
             </Card>
           </div>
+
+          {analytics.kitchenPreparation && <KitchenPreparation report={analytics.kitchenPreparation} />}
+          {analytics.weekdayDemand && <WeekdayDemand demand={analytics.weekdayDemand} />}
 
           {/* Peak Hours */}
           <Card className="p-6 space-y-4">
