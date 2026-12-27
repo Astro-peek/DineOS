@@ -74,8 +74,8 @@ GET tables/[tableId]/qr|Download table QR|format=svg or png (default png)|SVG or
 GET tables/qr-bundle|Download QR bundle|format=pdf or zip|PDF or ZIP file|auto
 GET restaurants/settings|Read restaurant settings|—|{restaurant}|auto
 PATCH restaurants/settings|Update restaurant settings|restaurantSettings|{restaurant}|auto
-GET notifications|List current user notifications|—|{notifications}|Staff context; empty list without actor
-PATCH notifications|Mark notification(s) read|{notificationId?: string}; omit to mark all|{ok}|Staff context
+GET notifications|List current user notifications|—|{notifications}|Staff by default, or signed-in customer order updates with `?scope=customer`. Empty list without actor
+PATCH notifications|Mark notification(s) read|{notificationId?: string}; omit to mark all|{ok}|Staff by default, or only the signed-in customer’s order updates with `?scope=customer`
 GET orders/[orderId]/split|Read bill split|orderId|order, billSplit, participants, items|Order context
 POST orders/[orderId]/split|Create bill split|createBillSplit|order, billSplit, participants, items (201)|Order context
 GET receipts|List receipts|scope=admin or customer; search, from, to optional|{receipts}|Customer context or receipt-view permission

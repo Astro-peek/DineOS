@@ -112,8 +112,8 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | `GET /api/tables/qr-bundle` | Download QR bundle | format=pdf or zip | PDF or ZIP file | Staff: OWNER, MANAGER · QR_MANAGE |
 | `GET /api/restaurants/settings` | Read restaurant settings | — | {restaurant} | Staff: OWNER, MANAGER |
 | `PATCH /api/restaurants/settings` | Update restaurant settings | restaurantSettings | {restaurant} | Staff: OWNER · SETTINGS_MANAGE |
-| `GET /api/notifications` | List current user notifications | — | {notifications} | Staff context; empty list without actor |
-| `PATCH /api/notifications` | Mark notification(s) read | {notificationId?: string}; omit to mark all | {ok} | Staff context |
+| `GET /api/notifications` | List current user notifications | — | {notifications} | Staff by default, or signed-in customer order updates with `?scope=customer`. Empty list without actor |
+| `PATCH /api/notifications` | Mark notification(s) read | {notificationId?: string}; omit to mark all | {ok} | Staff by default, or only the signed-in customer’s order updates with `?scope=customer` |
 | `GET /api/orders/[orderId]/split` | Read bill split | orderId | order, billSplit, participants, items | Order context |
 | `POST /api/orders/[orderId]/split` | Create bill split | createBillSplit | order, billSplit, participants, items (201) | Order context |
 | `GET /api/receipts` | List receipts | scope=admin or customer; search, from, to optional | {receipts} | Customer context or receipt-view permission |
