@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
+import type { CustomerContextPayload } from '@/components/customer/CustomerShell';
 import { api, NOW } from './data';
 import { exceptions } from './exceptions';
 import { screenFailures, SCREENS } from './policy';
@@ -82,6 +83,27 @@ test.describe('customer', () => {
     await page.getByRole('button', { name: 'Add to cart' }).first().click();
     await page.getByRole('navigation', { name: 'Mobile dining navigation' }).getByRole('link', { name: 'Cart' }).click();
     await expect(page.getByRole('heading', { name: 'Bill summary' })).toBeVisible();
+    await check(page, 'customer-cart');
+  });
+
+  test('menu and cart while the restaurant is closed', async ({ page }) => {
+    const context = api['/api/customer/context'] as CustomerContextPayload;
+    const restaurant = { ...context.dining!.restaurant, isOpen: false };
+    await page.route('**/api/customer/context', route => route.fulfill({
+      json: { ...context, dining: { ...context.dining, restaurant } },
+    }));
+    await page.route('**/api/customer/menu', route => route.fulfill({
+      json: { ...(api['/api/customer/menu'] as object), restaurant },
+    }));
+    await page.goto('/customer/menu');
+    await expect(page.getByText('The restaurant is currently closed.')).toBeVisible();
+    await check(page, 'customer-menu');
+
+    await page.getByRole('button', { name: 'Add to cart' }).first().click();
+    await page.getByRole('navigation', { name: 'Mobile dining navigation' }).getByRole('link', { name: 'Cart' }).click();
+    await expect(page.getByRole('heading', { name: 'Bill summary' })).toBeVisible();
+    await expect(page.getByText('The restaurant is currently closed.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Place order/ })).toBeEnabled();
     await check(page, 'customer-cart');
   });
 });

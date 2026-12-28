@@ -24,9 +24,9 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | `GET /api/customer/games/[gameId]` | Get game detail | gameId | game detail | Active dining session |
 | `POST /api/customer/games/[gameId]/move` | Submit a game move | game-specific move; see game service | {game} | Active dining session |
 | `POST /api/customer/games/[gameId]/respond` | Respond to an invitation | respondGame | {game} | Active dining session |
-| `GET /api/customer/menu` | Browse menu | slug optional for public browsing | restaurant, categories, items, canOrder | Public or dining context |
+| `GET /api/customer/menu` | Browse menu | slug optional for public browsing | restaurant (with isOpen), categories, items, canOrder | Public or dining context |
 | `GET /api/customer/orders` | List customer orders | — | orders, activeSessionId | Customer or dining context |
-| `POST /api/customer/orders` | Place a table order | placeOrder | {order} (201) | Active dining session |
+| `POST /api/customer/orders` | Place a table order | placeOrder | {order} (201), 409 outside opening hours | Active dining session |
 | `GET /api/customer/orders/[orderId]` | Get order detail | orderId | {order} | Customer or dining context |
 | `POST /api/customer/orders/[orderId]/cancel` | Cancel an eligible order | orderId | {order} | Customer or dining context |
 | `GET /api/customer/profile` | Read customer profile | — | {profile} | Customer account |
@@ -183,6 +183,14 @@ A successful creation returns 201 with an order object, for example
 ```json
 { "order": { "id": "00000000-0000-4000-8000-000000000002", "status": "PLACED" } }
 ```
+
+Outside the restaurant's opening hours a new order returns 409 and nothing is created. Repeating a completed submission with its original idempotency key still returns that order with 200.
+
+```json
+{ "error": "The restaurant is currently closed. New orders can only be placed during opening hours." }
+```
+
+`restaurant.isOpen` in `GET /api/customer/menu` and `dining.restaurant.isOpen` in `GET /api/customer/context` report the same state. `canOrder` only says whether the diner has an active table session.
 
 ### Kitchen queue and floor overview
 
