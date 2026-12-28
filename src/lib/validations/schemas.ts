@@ -221,9 +221,22 @@ export const customerRequestSchema = z.object({
   note: z.string().trim().max(240).optional(),
 });
 
-export const alertActionSchema = z.object({
-  action: z.enum(['ACKNOWLEDGE', 'RESOLVE']),
-});
+export const alertActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('ACKNOWLEDGE'),
+  }),
+  z.object({
+    action: z.literal('RESOLVE'),
+  }),
+  z.object({
+    action: z.literal('ASSIGN'),
+    assigneeUserId: z.string().uuid('Valid assignee user ID required'),
+    expectedAssigneeId: z
+      .string()
+      .uuid('Valid expected assignee user ID required')
+      .nullable(),
+  }),
+]);
 
 export const customerProfileUpdateSchema = z.object({
   fullName: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
@@ -395,6 +408,7 @@ export const respondGameSchema = z.object({
 
 export const staffAuditLogActions = [
   'ALERT_ACKNOWLEDGED',
+  'ALERT_ASSIGNED',
   'ALERT_RESOLVED',
   'CASH_PAYMENT_CONFIRMED',
   'INGREDIENT_CREATED',

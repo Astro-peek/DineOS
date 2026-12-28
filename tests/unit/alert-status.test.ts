@@ -38,12 +38,15 @@ it.each([
   ['ACKNOWLEDGE', 'ACKNOWLEDGE'],
   ['RESOLVE', 'RESOLVE'],
 ] as const)('handles concurrent %s and %s requests reading OPEN', async (first, second) => {
-  let row = { id: alertId, restaurant_id: member.restaurant_id, status: 'OPEN' };
+  let row = { id: alertId, restaurant_id: member.restaurant_id, status: 'OPEN', assigned_to: null };
   const audit: string[] = [];
   const reads: string[] = [];
   const writes: URLSearchParams[] = [];
   http.mockImplementation(async (input, init) => {
     const url = new URL(String(input));
+    if (url.pathname.endsWith('/profiles')) {
+      return Response.json([{ id: member.user_id, full_name: 'Alex' }]);
+    }
     if (url.pathname.endsWith('/staff_audit_logs')) {
       audit.push(JSON.parse(String(init?.body)).action);
       return new Response(null, { status: 201 });
@@ -53,7 +56,11 @@ it.each([
       return Response.json([row]);
     }
     writes.push(url.searchParams);
-    if (url.searchParams.has('status') && url.searchParams.get('status') !== 'eq.' + row.status) {
+    const status = url.searchParams.get('status');
+    if (status === 'neq.' + row.status || (status?.startsWith('eq.') && status !== 'eq.' + row.status)) {
+      return Response.json([]);
+    }
+    if (url.searchParams.get('assigned_to') === 'is.null' && row.assigned_to !== null) {
       return Response.json([]);
     }
     row = { ...row, ...JSON.parse(String(init?.body)) };
@@ -63,7 +70,7 @@ it.each([
   const [winner, loser] = await Promise.all([act(first), act(second, secondUser)]);
   expect(reads.slice(0, 2)).toEqual(['OPEN', 'OPEN']);
   expect(winner.status).toBe(200);
-  expect(writes).toHaveLength(2);
+  expect(writes.map(params => params.get('assigned_to'))).toEqual(['is.null', 'is.null', null]);
   for (const params of writes) {
     expect(params.get('id')).toBe('eq.' + alertId);
     expect(params.get('restaurant_id')).toBe('eq.' + member.restaurant_id);
@@ -71,6 +78,7 @@ it.each([
   }
   expect(audit).toEqual([first === 'RESOLVE' ? 'ALERT_RESOLVED' : 'ALERT_ACKNOWLEDGED']);
   const original = await winner.json();
+  expect(original.alert.assignedToName).toBe('Alex');
   if (first === second) {
     expect(loser.status).toBe(200);
     expect(await loser.json()).toEqual(original);
@@ -78,8 +86,10 @@ it.each([
   }
   expect(loser.status).toBe(409);
   expect(await loser.json()).toEqual({ error: 'Alert changed. Refresh and try again.' });
-  expect((await act(first, secondUser)).status).toBe(200);
-  expect(writes).toHaveLength(2);
+  const repeated = await act(first, secondUser);
+  expect(repeated.status).toBe(200);
+  expect(await repeated.json()).toEqual(original);
+  expect(writes).toHaveLength(3);
 
   const retry = await act(second, secondUser);
   expect(retry.status).toBe(200);

@@ -36,6 +36,7 @@ export interface CustomerContextPayload {
       phone: string;
       currency: string;
       languageConfig?: LanguageConfig;
+      isOpen: boolean;
       taxConfig: {
         taxRatePercent: number;
         serviceChargePercent: number;

@@ -24,9 +24,9 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | `GET /api/customer/games/[gameId]` | Get game detail | gameId | game detail | Active dining session |
 | `POST /api/customer/games/[gameId]/move` | Submit a game move | game-specific move; see game service | {game} | Active dining session |
 | `POST /api/customer/games/[gameId]/respond` | Respond to an invitation | respondGame | {game} | Active dining session |
-| `GET /api/customer/menu` | Browse menu | slug optional for public browsing | restaurant, categories, items, canOrder | Public or dining context |
+| `GET /api/customer/menu` | Browse menu | slug optional for public browsing | restaurant (with isOpen), categories, items, canOrder | Public or dining context |
 | `GET /api/customer/orders` | List customer orders | — | orders, activeSessionId | Customer or dining context |
-| `POST /api/customer/orders` | Place a table order | placeOrder | {order} (201) | Active dining session |
+| `POST /api/customer/orders` | Place a table order | placeOrder | {order} (201), 409 outside opening hours | Active dining session |
 | `GET /api/customer/orders/[orderId]` | Get order detail | orderId | {order} | Customer or dining context |
 | `POST /api/customer/orders/[orderId]/cancel` | Cancel an eligible order | orderId | {order} | Customer or dining context |
 | `GET /api/customer/profile` | Read customer profile | — | {profile} | Customer account |
@@ -38,15 +38,15 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 
 | Method and path | Purpose | Request | Success response | Access |
 |---|---|---|---|---|
-| `GET /api/kitchen/orders` | List kitchen tickets | view=active or history; status, search optional | tickets, stockAlerts, overdueThresholdMinutes | Staff: KITCHEN, MANAGER, OWNER · ORDERS_VIEW |
+| `GET /api/kitchen/orders` | List kitchen tickets | view=active or history; cursor, status, search, stationId optional | tickets, nextCursor, stockAlerts, overdueThresholdMinutes | Staff: KITCHEN, MANAGER, OWNER · ORDERS_VIEW |
 
 ### Staff
 
 | Method and path | Purpose | Request | Success response | Access |
 |---|---|---|---|---|
 | `GET /api/staff/floor` | Load floor overview | — | tables, orders, alerts | Staff: OWNER, MANAGER, WAITER · ORDERS_VIEW |
-| `GET /api/staff/alerts` | List floor alerts | includeResolved=true optional | {alerts} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
-| `PATCH /api/staff/alerts/[alertId]` | Acknowledge or resolve alert | alertAction | {alert} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
+| `GET /api/staff/alerts` | List floor alerts | includeResolved=true optional | {alerts, currentActor, assignableStaff} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
+| `PATCH /api/staff/alerts/[alertId]` | Acknowledge, resolve, or assign alert | alertAction | {alert} | Staff: OWNER, MANAGER, WAITER · ALERTS_MANAGE |
 | `POST /api/staff/orders/[orderId]/confirm-cash` | Confirm cash collection | confirmCashPayment optional | payment confirmation result | Staff: OWNER, MANAGER, WAITER · PAYMENTS_CONFIRM_CASH |
 | `GET /api/staff` | List staff and invitations | — | staff workspace | Staff: OWNER, MANAGER · STAFF_MANAGE_FLOOR |
 | `POST /api/staff` | Invite staff | staffInvite | invitation result (201) | Staff: OWNER, MANAGER · STAFF_MANAGE_FLOOR |
@@ -134,7 +134,7 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 Named request schemas below correspond to exports in [schemas.ts](../src/lib/validations/schemas.ts). A question mark means optional. Update endpoints use partial schemas where indicated. Amounts named `Paise` are integer minor units.
 
 - **adjustStock** — `{ movementType: RESTOCK / ADJUSTMENT / WASTAGE; quantityDelta: number; lowStockThreshold?: number [0–…]; notes?: string […–300] }`
-- **alertAction** — `{ action: ACKNOWLEDGE / RESOLVE }`
+- **alertAction** — `{ action: ACKNOWLEDGE / RESOLVE }` or `{ action: ASSIGN; assigneeUserId: uuid; expectedAssigneeId: uuid or null }` (`OWNER`/`MANAGER` with `ALERTS_MANAGE` can assign or reassign unresolved alerts to active eligible members; `WAITER` can only self-assign unassigned, unresolved alerts routed to waiters)
 - **confirmCashPayment** — `{ collectedAmountPaise?: integer (> 0); notes?: string […–300] }`
 - **createBillSplit** — `{ splitType: EQUAL / ITEM_BASED / CUSTOM; participants: array of { participantName: string [1–80]; amountDuePaise?: integer (> 0); items?: array of { orderItemId: uuid; quantityAllocated: number (> 0) } } [2–20 items] }`
 - **createGame** — `{ gameType: TIC_TAC_TOE / TRIVIA / ROCK_PAPER_SCISSORS / CONNECT_FOUR; mode?: SAME_TABLE / CROSS_TABLE = "SAME_TABLE"; invitedTableId?: uuid; displayName?: string [1–40] }`
@@ -184,12 +184,24 @@ A successful creation returns 201 with an order object, for example
 { "order": { "id": "00000000-0000-4000-8000-000000000002", "status": "PLACED" } }
 ```
 
-### Kitchen queue and floor overview
-
-`GET /api/kitchen/orders?view=active` returns a queue. An empty response can look like
+Outside the restaurant's opening hours a new order returns 409 and nothing is created. Repeating a completed submission with its original idempotency key still returns that order with 200.
 
 ```json
-{ "tickets": [], "stockAlerts": [], "overdueThresholdMinutes": 15 }
+{ "error": "The restaurant is currently closed. New orders can only be placed during opening hours." }
+```
+
+`restaurant.isOpen` in `GET /api/customer/menu` and `dining.restaurant.isOpen` in `GET /api/customer/context` report the same state. `canOrder` only says whether the diner has an active table session.
+
+### Kitchen queue and floor overview
+
+`GET /api/kitchen/orders?view=active` reads up to 100 orders by creation time, oldest first. History reads up to 60 by update time, newest first. Both break ties by ascending order ID.
+
+Pass `nextCursor` as the URL-encoded `cursor` on the next request with the same view and filters. Stop at `null`. A page can have no tickets after station permissions and filters apply. The board skips empty pages, starts over when filters change and rebuilds loaded pages on refresh so new or moved orders can appear. A malformed cursor or a cursor from the other view returns 400.
+
+An empty queue can look like
+
+```json
+{ "tickets": [], "nextCursor": null, "stockAlerts": [], "overdueThresholdMinutes": 15 }
 ```
 
 `GET /api/staff/floor` returns tables, orders and alerts. An empty overview can look like

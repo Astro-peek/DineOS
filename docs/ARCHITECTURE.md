@@ -137,6 +137,9 @@ README for the exact setup steps):
 5. `00014_atomic_pin_login_failure.sql` — adds `rpc_record_pin_login_failure()`,
    which records failed staff PIN attempts and the lockout atomically, and
    makes successful PIN completion re-check the lockout under a row lock.
+6. `00029_atomic_alert_assignment.sql` — adds `rpc_assign_alert()`, which
+   updates `alerts.assigned_to` and inserts the `ALERT_ASSIGNED` audit record
+   atomically under a row lock.
 
 `supabase/seed.sql` (or `npm run db:seed`) loads the demo restaurant.
 
@@ -177,6 +180,26 @@ Boundaries to respect:
   kitchen updates but no payment permissions). Check permissions through this
   module instead of comparing role strings inline.
 
+## Opening hours
+
+`placeCustomerOrder()` accepts a new order only while the restaurant is open,
+and otherwise returns 409 without creating anything. `isRestaurantOpen()` in
+`src/services/restaurants/opening-hours.ts` decides this from `opening_hours`
+and the restaurant's IANA `timezone`, never the server or browser timezone:
+
+- Each day is `HH:MM-HH:MM`. Opening time is inclusive, closing time exclusive.
+  A closing time earlier than the opening time runs into the next day.
+- A day that is missing, malformed or has equal times is closed, and so is a
+  restaurant with an invalid timezone. A window is always shorter than 24 hours.
+- Reservations apply the same rules in SQL (`floor_within_hours`).
+  `tests/integration/opening-hours.test.ts` checks that both agree, including
+  around clock changes, so change them together.
+
+The check runs after the idempotency lookup, so a retry of an order placed before
+closing returns that order. Existing orders are not touched at closing time.
+The customer menu and cart show a notice from `restaurant.isOpen`; this is
+information only, and the server check decides.
+
 ## Payments and webhooks
 
 Online payment is Razorpay (UPI-first):
@@ -202,7 +225,9 @@ Razorpay with the refund id as the idempotency key, and count as refunded only
 once Razorpay reports them processed. Unknown outcomes (timeouts, 5xx) stay
 pending. The admin retry looks the refund up and, if Razorpay does not list it,
 resends the identical request with the same key. The key does not cover refunds
-made in the Razorpay dashboard, so do not refund there while one is pending. A
+made in the Razorpay dashboard, so do not refund there while one is pending. The
+lookup reads up to 2,000 refunds per payment within 15 seconds; if it cannot
+reach the end of the list, the refund stays pending and nothing is resent. A
 refund is marked failed only when Razorpay rejects it or reports it failed. The
 `refund.created`, `refund.processed` and `refund.failed` webhooks, which the
 Razorpay webhook must subscribe to, resolve pending refunds too.
