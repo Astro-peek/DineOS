@@ -89,6 +89,9 @@ export interface CustomerDataExportPayload {
     maxOrders: number;
     exportedOrders: number;
     truncated: boolean;
+    maxFeedback: number;
+    exportedFeedback: number;
+    feedbackTruncated: boolean;
   };
   profile: {
     id: string;
@@ -112,6 +115,8 @@ export interface BuildCustomerExportInput {
   pageSize?: number;
   maxOrders?: number;
   truncated?: boolean;
+  maxFeedback?: number;
+  feedbackTruncated?: boolean;
   generatedAt?: string;
 }
 
@@ -242,6 +247,9 @@ export function buildCustomerExportPayload(
       maxOrders: input.maxOrders ?? MAX_EXPORT_ORDERS,
       exportedOrders: exportedOrders.length,
       truncated: Boolean(input.truncated),
+      maxFeedback: input.maxFeedback ?? input.maxOrders ?? MAX_EXPORT_ORDERS,
+      exportedFeedback: exportedFeedback.length,
+      feedbackTruncated: Boolean(input.feedbackTruncated),
     },
     profile: {
       id: input.profile.id,
@@ -258,6 +266,44 @@ export function buildCustomerExportPayload(
 export interface ExportCustomerDataOptions {
   pageSize?: number;
   maxOrders?: number;
+  maxFeedback?: number;
+}
+
+async function fetchBoundedCustomerRows<T>(params: {
+  fetchPage: (from: number, to: number) => Promise<T[]>;
+  pageSize: number;
+  maxRows: number;
+}): Promise<{ rows: T[]; truncated: boolean }> {
+  const rows: T[] = [];
+  let truncated = false;
+  let offset = 0;
+
+  while (rows.length < params.maxRows) {
+    const remaining = params.maxRows - rows.length;
+    const fetchSize = Math.min(params.pageSize, remaining + 1);
+    const page = await params.fetchPage(offset, offset + fetchSize - 1);
+
+    if (page.length === 0) break;
+
+    if (page.length > remaining) {
+      rows.push(...page.slice(0, remaining));
+      truncated = true;
+      break;
+    }
+
+    rows.push(...page);
+    offset += page.length;
+    if (page.length < fetchSize) break;
+  }
+
+  // Exact page-boundary guard: when rows hits maxRows cleanly on a page boundary,
+  // probe one additional record so pagination.truncated is never falsely false.
+  if (!truncated && rows.length === params.maxRows) {
+    const extra = await params.fetchPage(offset, offset);
+    if (extra.length > 0) truncated = true;
+  }
+
+  return { rows, truncated };
 }
 
 export async function exportCustomerData(
@@ -267,38 +313,27 @@ export async function exportCustomerData(
   const db = requireSupabaseDb();
   const pageSize = Math.max(1, Math.min(options.pageSize ?? DEFAULT_EXPORT_PAGE_SIZE, 200));
   const maxOrders = Math.max(1, Math.min(options.maxOrders ?? MAX_EXPORT_ORDERS, MAX_EXPORT_ORDERS));
+  const maxFeedback = Math.max(
+    1,
+    Math.min(options.maxFeedback ?? maxOrders, MAX_EXPORT_ORDERS)
+  );
 
-  const orders: DbOrderRow[] = [];
-  let truncated = false;
-  let offset = 0;
-
-  while (orders.length < maxOrders) {
-    const fetchSize = Math.min(pageSize, maxOrders - orders.length + 1);
-    const page = unwrapList(
-      await db
-        .from('orders')
-        .select(
-          'id,restaurant_id,table_id,table_session_id,customer_id,guest_session_id,order_number,status,subtotal_paise,tax_amount_paise,service_charge_paise,discount_amount_paise,total_amount_paise,payment_status,preferred_payment_method,special_instructions,created_at,updated_at'
-        )
-        .eq('customer_id', user.id)
-        .order('created_at', { ascending: false })
-        .range(offset, offset + fetchSize - 1),
-      'exportCustomerOrders'
-    ) as DbOrderRow[];
-
-    if (page.length === 0) break;
-
-    const remaining = maxOrders - orders.length;
-    if (page.length > remaining) {
-      orders.push(...page.slice(0, remaining));
-      truncated = true;
-      break;
-    }
-
-    orders.push(...page);
-    if (page.length < fetchSize) break;
-    offset += page.length;
-  }
+  const { rows: orders, truncated } = await fetchBoundedCustomerRows<DbOrderRow>({
+    pageSize,
+    maxRows: maxOrders,
+    fetchPage: async (from, to) =>
+      unwrapList(
+        await db
+          .from('orders')
+          .select(
+            'id,restaurant_id,table_id,table_session_id,customer_id,guest_session_id,order_number,status,subtotal_paise,tax_amount_paise,service_charge_paise,discount_amount_paise,total_amount_paise,payment_status,preferred_payment_method,special_instructions,created_at,updated_at'
+          )
+          .eq('customer_id', user.id)
+          .order('created_at', { ascending: false })
+          .range(from, to),
+        'exportCustomerOrders'
+      ) as DbOrderRow[],
+  });
 
   const orderItems: DbOrderItemRow[] = [];
   const payments: DbPaymentRow[] = [];
@@ -332,17 +367,23 @@ export async function exportCustomerData(
     receipts.push(...(unwrapList(receiptRows, 'exportCustomerReceipts') as DbReceiptRow[]));
   }
 
-  const feedback = unwrapList(
-    await db
-      .from('feedback')
-      .select(
-        'id,restaurant_id,order_id,customer_id,guest_session_id,overall_rating,food_rating,service_rating,wait_time_rating,review,is_complaint,edit_count,created_at,updated_at'
-      )
-      .eq('customer_id', user.id)
-      .order('created_at', { ascending: false })
-      .range(0, maxOrders - 1),
-    'exportCustomerFeedback'
-  ) as DbFeedbackRow[];
+  const { rows: feedback, truncated: feedbackTruncated } =
+    await fetchBoundedCustomerRows<DbFeedbackRow>({
+      pageSize,
+      maxRows: maxFeedback,
+      fetchPage: async (from, to) =>
+        unwrapList(
+          await db
+            .from('feedback')
+            .select(
+              'id,restaurant_id,order_id,customer_id,guest_session_id,overall_rating,food_rating,service_rating,wait_time_rating,review,is_complaint,edit_count,created_at,updated_at'
+            )
+            .eq('customer_id', user.id)
+            .order('created_at', { ascending: false })
+            .range(from, to),
+          'exportCustomerFeedback'
+        ) as DbFeedbackRow[],
+    });
 
   const restaurantIds = Array.from(
     new Set([...orders.map((o) => o.restaurant_id), ...feedback.map((f) => f.restaurant_id)])
@@ -369,5 +410,7 @@ export async function exportCustomerData(
     pageSize,
     maxOrders,
     truncated,
+    maxFeedback,
+    feedbackTruncated,
   });
 }

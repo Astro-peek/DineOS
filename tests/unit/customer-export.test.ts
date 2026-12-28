@@ -3,7 +3,21 @@ import {
   CUSTOMER_EXPORT_FORMAT,
   CUSTOMER_EXPORT_VERSION,
   buildCustomerExportPayload,
+  exportCustomerData,
 } from '@/services/customer-export';
+import { vi } from 'vitest';
+
+const dbMocks = vi.hoisted(() => ({
+  from: vi.fn(),
+}));
+
+vi.mock('@/lib/db', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/db')>('@/lib/db');
+  return {
+    ...actual,
+    requireSupabaseDb: () => ({ from: dbMocks.from }),
+  };
+});
 import type {
   DbFeedbackRow,
   DbOrderItemRow,
@@ -246,6 +260,82 @@ describe('buildCustomerExportPayload (#117)', () => {
       maxOrders: 3,
       exportedOrders: 3,
       truncated: true,
+      maxFeedback: 3,
+      exportedFeedback: 0,
+      feedbackTruncated: false,
+    });
+  });
+
+  it('detects order and feedback truncation even at exact page boundaries', async () => {
+    const ordersDataset = Array.from({ length: 5 }, (_, i) =>
+      order({ id: `ord-b-${i}`, customer_id: 'cust-1', order_number: i + 1 })
+    );
+    const feedbackDataset: DbFeedbackRow[] = Array.from({ length: 5 }, (_, i) => ({
+      id: `fb-b-${i}`,
+      restaurant_id: 'rest-1',
+      order_id: `ord-b-${i}`,
+      customer_id: 'cust-1',
+      guest_session_id: null,
+      overall_rating: 5,
+      food_rating: 5,
+      service_rating: 5,
+      wait_time_rating: 5,
+      review: `Review ${i}`,
+      is_complaint: false,
+      edit_count: 0,
+      created_at: `2026-12-2${i % 8}T10:00:00Z`,
+      updated_at: `2026-12-2${i % 8}T10:00:00Z`,
+    }));
+
+    dbMocks.from.mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => {
+          if (table === 'restaurants') {
+            return Promise.resolve({
+              data: [{ id: 'rest-1', name: 'Spice Garden', slug: 'spice-garden', currency: 'INR' }],
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        order: () => chain,
+        range: (from: number, to: number) => {
+          if (table === 'orders') {
+            return Promise.resolve({ data: ordersDataset.slice(from, to + 1), error: null });
+          }
+          if (table === 'feedback') {
+            return Promise.resolve({ data: feedbackDataset.slice(from, to + 1), error: null });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+      };
+      return chain;
+    });
+
+    // Exact page boundary: pageSize=2, maxOrders=4, maxFeedback=4, actual=5 rows each.
+    const exported = await exportCustomerData(
+      {
+        id: 'cust-1',
+        email: 'c1@example.com',
+        fullName: 'Diner One',
+        phone: null,
+        emailConfirmedAt: null,
+      },
+      { pageSize: 2, maxOrders: 4, maxFeedback: 4 }
+    );
+
+    expect(exported.orders).toHaveLength(4);
+    expect(exported.feedback).toHaveLength(4);
+    expect(exported.pagination).toEqual({
+      pageSize: 2,
+      maxOrders: 4,
+      exportedOrders: 4,
+      truncated: true,
+      maxFeedback: 4,
+      exportedFeedback: 4,
+      feedbackTruncated: true,
     });
   });
 });
