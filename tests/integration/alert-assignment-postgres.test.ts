@@ -83,10 +83,14 @@ describe.skipIf(!sourceUrl)('concurrent alert assignment on real PostgreSQL', ()
 
   async function waitUntilBlocked(holderPid: number, waiterPid: number, pending: Promise<unknown>) {
     let settled = false;
-    pending.finally(() => {
-      settled = true;
-    });
-    pending.catch(() => {});
+    pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
+    );
 
     const deadline = Date.now() + 5_000;
     while (
