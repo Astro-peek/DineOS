@@ -176,6 +176,15 @@ vi.mock('@/lib/db', async () => {
             error: { message: 'RESTRO_ERR:409:Cannot assign a resolved alert.' },
           });
         }
+        const actorMember = state.members.find(
+          (row) => row.restaurant_id === restaurantId && row.user_id === actorUserId
+        );
+        if (!actorMember || actorMember.status !== 'ACTIVE') {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'RESTRO_ERR:403:Acting staff member is not authorized for this restaurant.' },
+          });
+        }
         if (alert.assigned_to !== expectedAssigneeId) {
           return Promise.resolve({
             data: null,

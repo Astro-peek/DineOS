@@ -212,4 +212,64 @@ describe.skipIf(!sourceUrl)('concurrent alert assignment on real PostgreSQL', ()
       newAssigneeId: fx.waiter2.userId,
     });
   });
+
+  it('rejects assignment when the actor is demoted concurrently before the RPC acquires the membership lock', async () => {
+    const alertId = await fx.createAlert({ status: 'OPEN', assignedTo: null });
+    const [holder, waiter] = await Promise.all(
+      [first, second].map(async (db) => (await one(db, 'SELECT pg_backend_pid() AS pid')).pid as number)
+    );
+
+    await first.exec('BEGIN');
+    try {
+      await first.query(
+        `UPDATE restaurant_members SET role = 'KITCHEN', permissions = '[]'::jsonb WHERE id = $1`,
+        [fx.manager.memberId]
+      );
+      const pending = callAssignRpc(second, alertId, fx.waiter1.userId, null);
+      await waitUntilBlocked(holder, waiter, pending);
+
+      await first.exec('COMMIT');
+      await expect(pending).rejects.toThrow(/RESTRO_ERR:403:.*ALERTS_MANAGE/);
+    } finally {
+      await first.exec('ROLLBACK');
+      await monitor.query(
+        `UPDATE restaurant_members SET role = 'MANAGER', permissions = '[]'::jsonb WHERE id = $1`,
+        [fx.manager.memberId]
+      );
+    }
+
+    const alert = await fx.getAlert(alertId);
+    expect(alert.assigned_to).toBeNull();
+    expect(await fx.getAuditLogs(alertId)).toHaveLength(0);
+  });
+
+  it('rejects assignment when the target role becomes ineligible concurrently before the RPC acquires the membership lock', async () => {
+    const alertId = await fx.createAlert({ type: 'CALL_WAITER', status: 'OPEN', assignedTo: null });
+    const [holder, waiter] = await Promise.all(
+      [first, second].map(async (db) => (await one(db, 'SELECT pg_backend_pid() AS pid')).pid as number)
+    );
+
+    await first.exec('BEGIN');
+    try {
+      await first.query(
+        `UPDATE restaurant_members SET role = 'KITCHEN', permissions = '[]'::jsonb WHERE id = $1`,
+        [fx.waiter1.memberId]
+      );
+      const pending = callAssignRpc(second, alertId, fx.waiter1.userId, null);
+      await waitUntilBlocked(holder, waiter, pending);
+
+      await first.exec('COMMIT');
+      await expect(pending).rejects.toThrow(/RESTRO_ERR:400:.*not eligible/);
+    } finally {
+      await first.exec('ROLLBACK');
+      await monitor.query(
+        `UPDATE restaurant_members SET role = 'WAITER', permissions = '[]'::jsonb WHERE id = $1`,
+        [fx.waiter1.memberId]
+      );
+    }
+
+    const alert = await fx.getAlert(alertId);
+    expect(alert.assigned_to).toBeNull();
+    expect(await fx.getAuditLogs(alertId)).toHaveLength(0);
+  });
 });

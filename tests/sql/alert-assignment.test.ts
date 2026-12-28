@@ -272,7 +272,190 @@ describe('rpc_assign_alert atomicity and guards (PGlite)', () => {
       ])
     ).rejects.toThrow(/RESTRO_ERR:400:/);
 
+    // Kitchen target without ALERTS_MANAGE -> 400
+    const lowStockId = await fx.createAlert({ type: 'LOW_STOCK', status: 'OPEN' });
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        lowStockId,
+        fx.manager.userId,
+        fx.manager.memberId,
+        fx.kitchen.userId,
+        null,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:400:/);
+
+    // Waiter target on LOW_STOCK (not routed to waiters) -> 400
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        lowStockId,
+        fx.manager.userId,
+        fx.manager.memberId,
+        fx.waiter1.userId,
+        null,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:400:/);
+
+    // Kitchen actor without ALERTS_MANAGE -> 403
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        lowStockId,
+        fx.kitchen.userId,
+        fx.kitchen.memberId,
+        fx.manager.userId,
+        null,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    // Suspended actor -> 403
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        alertId,
+        fx.suspendedUserId,
+        fx.suspendedMemberId,
+        fx.waiter2.userId,
+        fx.waiter1.userId,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    // Cross-tenant / mismatched actor -> 403
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        alertId,
+        fx.otherTenantUserId,
+        fx.otherTenantMemberId,
+        fx.waiter2.userId,
+        fx.waiter1.userId,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        alertId,
+        fx.manager.userId,
+        fx.waiter1.memberId,
+        fx.waiter2.userId,
+        fx.waiter1.userId,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    // Waiter actor trying to assign another user -> 403
+    const openCallId = await fx.createAlert({ type: 'CALL_WAITER', status: 'OPEN' });
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        openCallId,
+        fx.waiter1.userId,
+        fx.waiter1.memberId,
+        fx.waiter2.userId,
+        null,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    // Waiter actor trying to self-assign LOW_STOCK -> 403
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        lowStockId,
+        fx.waiter1.userId,
+        fx.waiter1.memberId,
+        fx.waiter1.userId,
+        null,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+    // Waiter actor trying to reassign an already-assigned alert -> 409
+    await expect(
+      callRpc([
+        fx.restaurantId,
+        alertId,
+        fx.waiter2.userId,
+        fx.waiter2.memberId,
+        fx.waiter2.userId,
+        fx.waiter1.userId,
+        null,
+      ])
+    ).rejects.toThrow(/RESTRO_ERR:409:/);
+
+    // Valid waiter self-assign succeeds inside RPC -> assigned & audit logged
+    await callRpc([
+      fx.restaurantId,
+      openCallId,
+      fx.waiter1.userId,
+      fx.waiter1.memberId,
+      fx.waiter1.userId,
+      null,
+      null,
+    ]);
+    expect((await fx.getAlert(openCallId)).assigned_to).toBe(fx.waiter1.userId);
+    expect(await fx.getAuditLogs(openCallId)).toHaveLength(1);
+
     expect(await fx.getAuditLogs(alertId)).toHaveLength(0);
+    expect(await fx.getAuditLogs(lowStockId)).toHaveLength(0);
+  });
+
+  it('allows kitchen target explicitly granted ALERTS_MANAGE on LOW_STOCK but denies kitchen actor', async () => {
+    const lowStockId = await fx.createAlert({ type: 'LOW_STOCK', status: 'OPEN' });
+    await rows(
+      db,
+      `UPDATE restaurant_members SET permissions = '["ALERTS_MANAGE"]'::jsonb WHERE id = $1`,
+      [fx.kitchen.memberId]
+    );
+
+    try {
+      // Kitchen actor still cannot assign alerts even with ALERTS_MANAGE (matches rbac/logic).
+      await expect(
+        one(
+          db,
+          `SELECT public.rpc_assign_alert($1, $2, $3, $4, $5, $6, $7) AS result`,
+          [
+            fx.restaurantId,
+            lowStockId,
+            fx.kitchen.userId,
+            fx.kitchen.memberId,
+            fx.kitchen.userId,
+            null,
+            null,
+          ]
+        )
+      ).rejects.toThrow(/RESTRO_ERR:403:/);
+
+      // Manager assigning LOW_STOCK to kitchen member with explicit ALERTS_MANAGE succeeds.
+      await one(
+        db,
+        `SELECT public.rpc_assign_alert($1, $2, $3, $4, $5, $6, $7) AS result`,
+        [
+          fx.restaurantId,
+          lowStockId,
+          fx.manager.userId,
+          fx.manager.memberId,
+          fx.kitchen.userId,
+          null,
+          null,
+        ]
+      );
+      expect((await fx.getAlert(lowStockId)).assigned_to).toBe(fx.kitchen.userId);
+      expect(await fx.getAuditLogs(lowStockId)).toHaveLength(1);
+    } finally {
+      await rows(
+        db,
+        `UPDATE restaurant_members SET permissions = '[]'::jsonb WHERE id = $1`,
+        [fx.kitchen.memberId]
+      );
+    }
   });
 
   it('restricts rpc_assign_alert execution strictly to service_role', async () => {

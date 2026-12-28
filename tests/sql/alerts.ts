@@ -23,7 +23,10 @@ export interface AlertFixture {
   manager: ActiveMembershipContext;
   waiter1: ActiveMembershipContext;
   waiter2: ActiveMembershipContext;
+  kitchen: ActiveMembershipContext;
+  suspendedMemberId: string;
   suspendedUserId: string;
+  otherTenantMemberId: string;
   otherTenantUserId: string;
   createAlert: (opts?: {
     restaurantId?: string;
@@ -93,6 +96,7 @@ export async function seedAlertFixture(db: Db): Promise<AlertFixture> {
   const manager = await createMember(restaurantId, 'MANAGER', 'Meera Manager');
   const waiter1 = await createMember(restaurantId, 'WAITER', 'Ravi Waiter');
   const waiter2 = await createMember(restaurantId, 'WAITER', 'Sita Waiter');
+  const kitchen = await createMember(restaurantId, 'KITCHEN', 'Kiran Kitchen');
   const suspended = await createMember(
     restaurantId,
     'WAITER',
@@ -111,7 +115,10 @@ export async function seedAlertFixture(db: Db): Promise<AlertFixture> {
     manager,
     waiter1,
     waiter2,
+    kitchen,
+    suspendedMemberId: suspended.memberId,
     suspendedUserId: suspended.userId,
+    otherTenantMemberId: otherTenant.memberId,
     otherTenantUserId: otherTenant.userId,
     createAlert: async (opts = {}) => {
       const id = (
