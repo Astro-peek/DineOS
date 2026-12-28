@@ -96,9 +96,6 @@ export default function CustomerFeedbackPage() {
     setIsComplaint(ord.feedback.isComplaint);
   };
 
-  const selectedOrderIdRef = React.useRef('');
-  selectedOrderIdRef.current = selectedOrderId;
-
   const loadWorkspace = useCallback(async () => {
     try {
       const res = await fetch('/api/customer/feedback', { cache: 'no-store' });
