@@ -43,6 +43,7 @@ import { ensureReceiptForOrder } from '@/services/receipts';
 import { calculateConfigurableOrderPricing } from '@/services/orders/pricing-rules';
 import { estimateOrderPreparation } from '@/services/orders/preparation-estimate';
 import { getMenuAvailability } from '@/services/menu/availability';
+import { isRestaurantOpen, RESTAURANT_CLOSED_MESSAGE } from '@/services/restaurants/opening-hours';
 import type {
   DbMenuItemCustomizationRow,
   DbMenuItemRow,
@@ -203,6 +204,11 @@ export async function placeCustomerOrder(
         );
       }
     }
+  }
+
+  // After the replay lookup, so retrying an order placed before closing still returns that order.
+  if (!isRestaurantOpen(restaurant.openingHours, restaurant.timezone)) {
+    throw new DomainError(RESTAURANT_CLOSED_MESSAGE, 409);
   }
 
   const [dbMenuRows, dbCustRows] = await Promise.all([

@@ -48,6 +48,7 @@ const context: CustomerContextPayload = {
       address: '1 Test Street',
       phone: '+910000000000',
       currency: 'INR',
+      isOpen: true,
       taxConfig: { taxRatePercent: 5, serviceChargePercent: 0 },
       paymentConfig: { allowCash: true, allowOnline: true },
       orderingPreferences: { allowGuestOrders: true, enableGames: true },
