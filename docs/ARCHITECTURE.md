@@ -137,6 +137,9 @@ README for the exact setup steps):
 5. `00014_atomic_pin_login_failure.sql` — adds `rpc_record_pin_login_failure()`,
    which records failed staff PIN attempts and the lockout atomically, and
    makes successful PIN completion re-check the lockout under a row lock.
+6. `00029_atomic_alert_assignment.sql` — adds `rpc_assign_alert()`, which
+   updates `alerts.assigned_to` and inserts the `ALERT_ASSIGNED` audit record
+   atomically under a row lock.
 
 `supabase/seed.sql` (or `npm run db:seed`) loads the demo restaurant.
 

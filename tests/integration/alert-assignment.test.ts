@@ -152,6 +152,75 @@ vi.mock('@/lib/db', async () => {
     ...actual,
     requireSupabaseDb: () => ({
       from: (table: string) => makeQuery(table),
+      rpc: (fn: string, params: Record<string, unknown>) => {
+        if (fn !== 'rpc_assign_alert') {
+          return Promise.resolve({ data: null, error: { message: `Unknown RPC: ${fn}` } });
+        }
+        const restaurantId = params.p_restaurant_id as string;
+        const alertId = params.p_alert_id as string;
+        const actorUserId = params.p_actor_user_id as string;
+        const actorMemberId = params.p_actor_member_id as string;
+        const assigneeUserId = params.p_assignee_user_id as string;
+        const expectedAssigneeId = (params.p_expected_assignee_id as string | null) ?? null;
+        const ipAddress = (params.p_ip_address as string | null) ?? null;
+
+        const alert = state.alerts.find(
+          (row) => row.id === alertId && row.restaurant_id === restaurantId
+        );
+        if (!alert) {
+          return Promise.resolve({ data: null, error: { message: 'RESTRO_ERR:404:Alert not found.' } });
+        }
+        if (alert.status === 'RESOLVED') {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'RESTRO_ERR:409:Cannot assign a resolved alert.' },
+          });
+        }
+        if (alert.assigned_to !== expectedAssigneeId) {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'RESTRO_ERR:409:Alert assignment has changed. Refresh and try again.' },
+          });
+        }
+        const target = state.members.find(
+          (row) => row.restaurant_id === restaurantId && row.user_id === assigneeUserId
+        );
+        if (!target) {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'RESTRO_ERR:400:Target staff member does not belong to this restaurant.' },
+          });
+        }
+        if (target.status !== 'ACTIVE') {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'RESTRO_ERR:400:Target staff member is not active.' },
+          });
+        }
+        if (alert.assigned_to === assigneeUserId) {
+          return Promise.resolve({ data: { ...alert }, error: null });
+        }
+        const previousAssigneeId = alert.assigned_to;
+        alert.assigned_to = assigneeUserId;
+        alert.updated_at = new Date().toISOString();
+        state.audits.push({
+          restaurant_id: restaurantId,
+          actor_user_id: actorUserId,
+          actor_member_id: actorMemberId,
+          action: 'ALERT_ASSIGNED',
+          entity_type: 'alert',
+          entity_id: alert.id,
+          metadata: {
+            alertId: alert.id,
+            alertType: alert.type,
+            previousAssigneeId,
+            newAssigneeId: assigneeUserId,
+            relatedEntityId: alert.related_entity_id,
+          },
+          ip_address: ipAddress,
+        });
+        return Promise.resolve({ data: { ...alert }, error: null });
+      },
     }),
   };
 });

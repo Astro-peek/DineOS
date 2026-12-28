@@ -373,57 +373,17 @@ export async function assignAlert(
     );
   }
 
-  if (existing.assigned_to === input.assigneeUserId) {
-    const [enriched] = await enrichAlertsWithAssignees(db, [existing]);
-    return enriched;
-  }
-
-  const nowIso = new Date().toISOString();
-  let updateQuery = db
-    .from('alerts')
-    .update({
-      assigned_to: input.assigneeUserId,
-      updated_at: nowIso,
-    })
-    .eq('id', existing.id)
-    .eq('restaurant_id', actor.restaurantId)
-    .neq('status', 'RESOLVED');
-
-  updateQuery =
-    input.expectedAssigneeId === null
-      ? updateQuery.is('assigned_to', null)
-      : updateQuery.eq('assigned_to', input.expectedAssigneeId);
-
-  const updated = unwrapMaybe(
-    await updateQuery.select('*').maybeSingle<DbAlertRow>(),
-    'assignAlertUpdate'
-  );
-
-  if (!updated) {
-    throw new DomainError(
-      'Alert assignment has changed or the alert was resolved. Refresh and try again.',
-      409
-    );
-  }
-
-  unwrapVoid(
-    await db.from('staff_audit_logs').insert({
-      restaurant_id: actor.restaurantId,
-      actor_user_id: actor.userId,
-      actor_member_id: actor.memberId,
-      action: 'ALERT_ASSIGNED',
-      entity_type: 'alert',
-      entity_id: existing.id,
-      metadata: {
-        alertId: existing.id,
-        alertType: existing.type,
-        previousAssigneeId: existing.assigned_to,
-        newAssigneeId: input.assigneeUserId,
-        relatedEntityId: existing.related_entity_id,
-      },
-      ip_address: ipAddress ?? null,
+  const updated = unwrapData<DbAlertRow>(
+    await db.rpc('rpc_assign_alert', {
+      p_restaurant_id: actor.restaurantId,
+      p_alert_id: existing.id,
+      p_actor_user_id: actor.userId,
+      p_actor_member_id: actor.memberId,
+      p_assignee_user_id: input.assigneeUserId,
+      p_expected_assignee_id: input.expectedAssigneeId,
+      p_ip_address: ipAddress ?? null,
     }),
-    'assignAlertAudit'
+    'rpc_assign_alert'
   );
 
   const [enriched] = await enrichAlertsWithAssignees(db, [updated]);
