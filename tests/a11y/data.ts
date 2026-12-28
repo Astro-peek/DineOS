@@ -4,8 +4,10 @@ import type { KitchenProjectedTicket } from '@/services/orders/logic';
 /** The time every screen is shown at. */
 export const NOW = '2026-01-01T10:10:00.000Z';
 const EARLIER = '2026-01-01T10:00:00.000Z';
+const RESTAURANT_ID = 'test-restaurant';
 
 const menuItem = {
+  restaurantId: RESTAURANT_ID,
   categoryId: 'mains',
   description: 'Rice with vegetables and spices',
   pricePaise: 24900,
@@ -19,7 +21,7 @@ const menuItem = {
   customizations: [],
 };
 const option = { priceDeltaPaise: 0, maxSelections: 1, isAvailable: true };
-const categories = [{ id: 'mains', name: 'Mains', description: null }];
+const categories = [{ id: 'mains', restaurantId: RESTAURANT_ID, name: 'Mains', description: null }];
 const items = [
   { ...menuItem, id: 'biryani', name: 'Test Biryani' },
   {
@@ -42,7 +44,7 @@ const context: CustomerContextPayload = {
   user: null,
   dining: {
     restaurant: {
-      id: 'test-restaurant',
+      id: RESTAURANT_ID,
       slug: 'test-restaurant',
       name: 'Test Restaurant',
       address: '1 Test Street',
