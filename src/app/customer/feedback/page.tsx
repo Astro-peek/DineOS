@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Star } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Select, Spinner } from '@/components/ui/primitives';
@@ -69,6 +69,7 @@ export default function CustomerFeedbackPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState('');
+  const selectedOrderIdRef = useRef('');
   const [overallRating, setOverallRating] = useState(5);
   const [foodRating, setFoodRating] = useState(5);
   const [serviceRating, setServiceRating] = useState(5);
@@ -218,6 +219,7 @@ export default function CustomerFeedbackPage() {
               value={selectedOrderId}
               onChange={(e) => {
                 const nextId = e.target.value;
+                selectedOrderIdRef.current = nextId;
                 setSelectedOrderId(nextId);
                 syncFormForOrder(orders.find((o) => o.id === nextId));
               }}
