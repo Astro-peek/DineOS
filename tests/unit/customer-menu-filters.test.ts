@@ -291,7 +291,7 @@ describe('price range parsing and filtering', () => {
           { restaurantId: REST_A }
         )
       )
-    ).toEqual(['item-2', 'item-4', 'item-5']);
+    ).toEqual(['item-2', 'item-5']);
 
     const midPreset = MENU_PRICE_PRESETS[1];
     expect(
@@ -322,6 +322,41 @@ describe('price range parsing and filtering', () => {
         )
       )
     ).toEqual(['item-3']);
+  });
+
+  it('keeps price presets mutually exclusive across exact boundary values', () => {
+    const base = SAMPLE_ITEMS[0];
+    const boundaryItems: MenuFilterableItem[] = [
+      { ...base, id: 'p-19999', pricePaise: 19999 }, // ₹199.99
+      { ...base, id: 'p-20000', pricePaise: 20000 }, // ₹200.00
+      { ...base, id: 'p-39999', pricePaise: 39999 }, // ₹399.99
+      { ...base, id: 'p-40000', pricePaise: 40000 }, // ₹400.00
+    ];
+
+    const buckets = MENU_PRICE_PRESETS.map((preset) =>
+      ids(
+        filterMenuItems(
+          boundaryItems,
+          {
+            ...DEFAULT_MENU_FILTERS,
+            minPriceRupees: preset.minRupees,
+            maxPriceRupees: preset.maxRupees,
+          },
+          { restaurantId: REST_A }
+        )
+      )
+    );
+
+    expect(buckets).toEqual([
+      ['p-19999'],
+      ['p-20000', 'p-39999'],
+      ['p-40000'],
+    ]);
+
+    // Every boundary item appears in exactly one preset bucket.
+    const flattened = buckets.flat();
+    expect(new Set(flattened).size).toBe(flattened.length);
+    expect(flattened).toHaveLength(boundaryItems.length);
   });
 
   it('supports decimal rupee bounds', () => {
@@ -367,13 +402,13 @@ describe('price range parsing and filtering', () => {
   it('detects active price presets accurately', () => {
     const mid = MENU_PRICE_PRESETS[1];
     expect(
+      isPricePresetActive({ minPriceRupees: '200', maxPriceRupees: '399.99' }, mid)
+    ).toBe(true);
+    expect(
+      isPricePresetActive({ minPriceRupees: ' 200 ', maxPriceRupees: '399.99' }, mid)
+    ).toBe(true);
+    expect(
       isPricePresetActive({ minPriceRupees: '200', maxPriceRupees: '400' }, mid)
-    ).toBe(true);
-    expect(
-      isPricePresetActive({ minPriceRupees: ' 200 ', maxPriceRupees: '400' }, mid)
-    ).toBe(true);
-    expect(
-      isPricePresetActive({ minPriceRupees: '200', maxPriceRupees: '500' }, mid)
     ).toBe(false);
   });
 });

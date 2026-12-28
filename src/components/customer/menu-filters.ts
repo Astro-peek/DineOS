@@ -14,8 +14,8 @@ export interface MenuPricePreset {
 }
 
 export const MENU_PRICE_PRESETS: readonly MenuPricePreset[] = [
-  { id: 'under-200', label: 'Under ₹200', minRupees: '', maxRupees: '200' },
-  { id: '200-400', label: '₹200 – ₹400', minRupees: '200', maxRupees: '400' },
+  { id: 'under-200', label: 'Under ₹200', minRupees: '', maxRupees: '199.99' },
+  { id: '200-400', label: '₹200 – ₹399.99', minRupees: '200', maxRupees: '399.99' },
   { id: '400-plus', label: '₹400+', minRupees: '400', maxRupees: '' },
 ];
 
