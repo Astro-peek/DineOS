@@ -132,6 +132,8 @@ export async function getCustomerFeedbackWorkspace(params: {
   const sorted = Array.from(byId.values()).sort((a, b) => {
     const timeDiff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
     if (timeDiff !== 0) return timeDiff;
+    const isoDiff = b.created_at.localeCompare(a.created_at);
+    if (isoDiff !== 0) return isoDiff;
     return b.id.localeCompare(a.id);
   });
 

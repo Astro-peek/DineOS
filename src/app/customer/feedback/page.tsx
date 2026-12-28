@@ -96,6 +96,9 @@ export default function CustomerFeedbackPage() {
     setIsComplaint(ord.feedback.isComplaint);
   };
 
+  const selectedOrderIdRef = React.useRef('');
+  selectedOrderIdRef.current = selectedOrderId;
+
   const loadWorkspace = useCallback(async () => {
     try {
       const res = await fetch('/api/customer/feedback', { cache: 'no-store' });
@@ -105,9 +108,10 @@ export default function CustomerFeedbackPage() {
         setOrders(list);
         setNextCursor(json.nextCursor ?? null);
         setHasMore(Boolean(json.hasMore));
-        if (list[0]) {
-          setSelectedOrderId((prev) => prev || list[0].id);
-          syncFormForOrder(list[0]);
+        if (list.length > 0) {
+          const target = list.find((o) => o.id === selectedOrderIdRef.current) ?? list[0];
+          setSelectedOrderId(target.id);
+          syncFormForOrder(target);
         }
       }
     } finally {
