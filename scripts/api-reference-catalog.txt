@@ -6,9 +6,9 @@ POST customer/games|Start a game|createGame|{game} (201)|Active dining session
 GET customer/games/[gameId]|Get game detail|gameId|game detail|Active dining session
 POST customer/games/[gameId]/move|Submit a game move|game-specific move; see game service|{game}|Active dining session
 POST customer/games/[gameId]/respond|Respond to an invitation|respondGame|{game}|Active dining session
-GET customer/menu|Browse menu|slug optional for public browsing|restaurant, categories, items, canOrder|Public or dining context
+GET customer/menu|Browse menu|slug optional for public browsing|restaurant (with isOpen), categories, items, canOrder|Public or dining context
 GET customer/orders|List customer orders|—|orders, activeSessionId|Customer or dining context
-POST customer/orders|Place a table order|placeOrder|{order} (201)|Active dining session
+POST customer/orders|Place a table order|placeOrder|{order} (201), 409 outside opening hours|Active dining session
 GET customer/orders/[orderId]|Get order detail|orderId|{order}|Customer or dining context
 POST customer/orders/[orderId]/cancel|Cancel an eligible order|orderId|{order}|Customer or dining context
 GET customer/profile|Read customer profile|—|{profile}|Customer account
