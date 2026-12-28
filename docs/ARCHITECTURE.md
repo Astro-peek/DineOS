@@ -202,7 +202,9 @@ Razorpay with the refund id as the idempotency key, and count as refunded only
 once Razorpay reports them processed. Unknown outcomes (timeouts, 5xx) stay
 pending. The admin retry looks the refund up and, if Razorpay does not list it,
 resends the identical request with the same key. The key does not cover refunds
-made in the Razorpay dashboard, so do not refund there while one is pending. A
+made in the Razorpay dashboard, so do not refund there while one is pending. The
+lookup reads up to 2,000 refunds per payment within 15 seconds; if it cannot
+reach the end of the list, the refund stays pending and nothing is resent. A
 refund is marked failed only when Razorpay rejects it or reports it failed. The
 `refund.created`, `refund.processed` and `refund.failed` webhooks, which the
 Razorpay webhook must subscribe to, resolve pending refunds too.
