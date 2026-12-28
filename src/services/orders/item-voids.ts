@@ -119,6 +119,10 @@ export interface ComputedItemVoidPlan {
   remainingQuantity: number;
   nextItemStatus: OrderItemVoidStatus;
   allItemsVoided: boolean;
+  parentOrderStatus: OrderStatus;
+  parentOrderStatusTransitioned: boolean;
+  allItemsVoidedRequiresManualClose: boolean;
+  lifecycleNote?: string;
   pricing: OrderPricingBreakdown;
   paymentReconciliation: PaymentReconciliationSummary;
   inventoryRestorations: InventoryRestorationItem[];
@@ -208,6 +212,38 @@ export function buildInventoryRestorationPlan(params: {
     }));
 }
 
+export function resolveParentOrderStatusAfterVoid(
+  currentStatus: OrderStatus,
+  allItemsVoided: boolean
+): {
+  nextStatus: OrderStatus;
+  transitioned: boolean;
+  requiresManualClose: boolean;
+  lifecycleNote?: string;
+} {
+  if (!allItemsVoided) {
+    return {
+      nextStatus: currentStatus,
+      transitioned: false,
+      requiresManualClose: false,
+    };
+  }
+  if (currentStatus === 'PLACED' || currentStatus === 'ACCEPTED' || currentStatus === 'PREPARING') {
+    return {
+      nextStatus: 'CANCELLED',
+      transitioned: true,
+      requiresManualClose: false,
+      lifecycleNote: 'All order items were voided; parent order transitioned to CANCELLED.',
+    };
+  }
+  return {
+    nextStatus: currentStatus,
+    transitioned: false,
+    requiresManualClose: true,
+    lifecycleNote: `All order items were voided while the order is ${currentStatus}; manual reconciliation is required because ${currentStatus} cannot auto-transition to CANCELLED.`,
+  };
+}
+
 function sumVoidedForItem(item: DbOrderItemRow, voids: DbOrderItemVoidRow[]): number {
   const fromHistory = voids
     .filter((v) => v.order_item_id === item.id)
@@ -261,12 +297,15 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
         const remaining = Math.max(0, item.quantity - voided);
         return {
           basePricePaise: item.unit_price_snapshot_paise,
-          customizations: [],
+          customizations: Array.isArray(item.customization_snapshot)
+            ? item.customization_snapshot
+            : [],
           quantity: remaining,
         };
       })
       .filter((line) => line.quantity > 0);
     const pricing = calculateOrderPricing(activeLines, taxConfig, order.discount_amount_paise);
+    const allItemsVoided = activeLines.length === 0;
 
     return {
       duplicate: true,
@@ -278,7 +317,11 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
       nextVoidedQuantity: previouslyVoided,
       remainingQuantity: Math.max(0, targetItem.quantity - previouslyVoided),
       nextItemStatus: deriveItemVoidStatus(targetItem.quantity, previouslyVoided),
-      allItemsVoided: activeLines.length === 0,
+      allItemsVoided,
+      parentOrderStatus: order.status,
+      parentOrderStatusTransitioned: false,
+      allItemsVoidedRequiresManualClose:
+        allItemsVoided && (order.status === 'READY' || order.status === 'SERVED'),
       pricing,
       paymentReconciliation: reconcilePaymentsAfterVoid({
         settledPaidPaise,
@@ -307,8 +350,8 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
   const nextItemStatus = deriveItemVoidStatus(targetItem.quantity, nextVoidedQuantity);
 
   // Recalculate order pricing using existing server-side pricing rules over active quantities only.
-  // Note: unit_price_snapshot_paise already captures customizations in persisted snapshots, so
-  // pass empty customizations to avoid double-counting customization deltas.
+  // Order creation stores the base menu price in unit_price_snapshot_paise and option deltas in
+  // customization_snapshot, so both MUST be included here to match calculateConfigurableOrderPricing.
   const activeLines = allOrderItems
     .map((item) => {
       const voided =
@@ -316,12 +359,16 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
       const remaining = Math.max(0, item.quantity - voided);
       return {
         basePricePaise: item.unit_price_snapshot_paise,
-        customizations: [],
+        customizations: Array.isArray(item.customization_snapshot)
+          ? item.customization_snapshot
+          : [],
         quantity: remaining,
       };
     })
     .filter((line) => line.quantity > 0);
 
+  const allItemsVoided = activeLines.length === 0;
+  const lifecycle = resolveParentOrderStatusAfterVoid(order.status, allItemsVoided);
   const pricing = calculateOrderPricing(activeLines, taxConfig, order.discount_amount_paise);
 
   return {
@@ -333,7 +380,11 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
     nextVoidedQuantity,
     remainingQuantity,
     nextItemStatus,
-    allItemsVoided: activeLines.length === 0,
+    allItemsVoided,
+    parentOrderStatus: lifecycle.nextStatus,
+    parentOrderStatusTransitioned: lifecycle.transitioned,
+    allItemsVoidedRequiresManualClose: lifecycle.requiresManualClose,
+    lifecycleNote: lifecycle.lifecycleNote,
     pricing,
     paymentReconciliation: reconcilePaymentsAfterVoid({
       settledPaidPaise,

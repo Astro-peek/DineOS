@@ -841,6 +841,9 @@ export interface OrderItemModel {
   menuItemId: string | null;
   itemNameSnapshot: string;
   quantity: number;
+  voidedQuantity: number;
+  voidStatus: OrderItemVoidStatus;
+  voidReasons?: string[];
   unitPriceSnapshotPaise: number;
   customizationSnapshot: OrderCustomizationSnapshot[];
   specialInstructions: string | null;

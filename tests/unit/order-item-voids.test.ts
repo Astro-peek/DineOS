@@ -1,10 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mapOrderItem } from '@/lib/supabase/mappers';
 import {
   ItemVoidError,
   orderItemVoidRequestSchema,
   planOrderItemVoid,
+  resolveParentOrderStatusAfterVoid,
 } from '@/services/orders/item-voids';
-import { projectOrderForKitchen } from '@/services/orders/logic';
+import { calculateOrderPricing, projectOrderForKitchen } from '@/services/orders/logic';
 import type { DbOrderItemRow, DbOrderItemVoidRow, DbOrderRow } from '@/types/database';
 
 const TAX_CONFIG = {
@@ -321,5 +325,113 @@ describe('order item void workflow (#119)', () => {
 
     expect(ticket.items).toHaveLength(1);
     expect(ticket.items[0]).toMatchObject({ id: 'i-partial', quantity: 2 });
+  });
+
+  it('preserves customization_snapshot price deltas consistently with calculateOrderPricing', () => {
+    const customizations = [
+      {
+        customizationId: 'opt-cheese',
+        groupName: 'Extras',
+        optionType: 'ADDON' as const,
+        name: 'Extra Cheese',
+        priceDeltaPaise: 5000,
+      },
+    ];
+    const item = makeItem({
+      quantity: 3,
+      unit_price_snapshot_paise: 25000,
+      customization_snapshot: customizations,
+      total_price_paise: 90000,
+    });
+
+    const plan = planOrderItemVoid({
+      actorRestaurantId: 'rest-1',
+      actorRole: 'MANAGER',
+      order: makeOrder({ subtotal_paise: 90000 }),
+      targetItem: item,
+      allOrderItems: [item],
+      existingVoids: [],
+      taxConfig: TAX_CONFIG,
+      settledPaidPaise: 0,
+      hasSplitPayments: false,
+      recipeIngredients: [],
+      request: VALID_REQ,
+    });
+
+    const expected = calculateOrderPricing(
+      [{ basePricePaise: 25000, customizations, quantity: 2 }],
+      TAX_CONFIG,
+      0
+    );
+    expect(plan.pricing).toEqual(expected);
+    // 2 remaining * (25000 base + 5000 extra cheese) = 60000
+    expect(plan.pricing.subtotalPaise).toBe(60000);
+  });
+
+  it('reconciles parent order lifecycle when all items are voided', () => {
+    expect(resolveParentOrderStatusAfterVoid('ACCEPTED', true)).toMatchObject({
+      nextStatus: 'CANCELLED',
+      transitioned: true,
+      requiresManualClose: false,
+    });
+    expect(resolveParentOrderStatusAfterVoid('READY', true)).toMatchObject({
+      nextStatus: 'READY',
+      transitioned: false,
+      requiresManualClose: true,
+    });
+    expect(resolveParentOrderStatusAfterVoid('ACCEPTED', false)).toMatchObject({
+      nextStatus: 'ACCEPTED',
+      transitioned: false,
+      requiresManualClose: false,
+    });
+
+    const item = makeItem({ quantity: 1 });
+    const fullVoid = planOrderItemVoid({
+      actorRestaurantId: 'rest-1',
+      actorRole: 'OWNER',
+      order: makeOrder({ status: 'ACCEPTED' }),
+      targetItem: item,
+      allOrderItems: [item],
+      existingVoids: [],
+      taxConfig: TAX_CONFIG,
+      settledPaidPaise: 0,
+      hasSplitPayments: false,
+      recipeIngredients: [],
+      request: VALID_REQ,
+    });
+    expect(fullVoid.allItemsVoided).toBe(true);
+    expect(fullVoid.parentOrderStatus).toBe('CANCELLED');
+    expect(fullVoid.parentOrderStatusTransitioned).toBe(true);
+  });
+
+  it('maps persisted voided_quantity and void_status in mapOrderItem with safe defaults', () => {
+    const active = mapOrderItem(makeItem({ voided_quantity: undefined, void_status: undefined }));
+    expect(active.voidedQuantity).toBe(0);
+    expect(active.voidStatus).toBe('ACTIVE');
+
+    const partial = mapOrderItem(
+      makeItem({ quantity: 3, voided_quantity: 1, void_status: 'PARTIALLY_VOIDED' })
+    );
+    expect(partial.voidedQuantity).toBe(1);
+    expect(partial.voidStatus).toBe('PARTIALLY_VOIDED');
+
+    const voided = mapOrderItem(
+      makeItem({ quantity: 2, voided_quantity: 2, void_status: 'VOIDED' })
+    );
+    expect(voided.voidedQuantity).toBe(2);
+    expect(voided.voidStatus).toBe('VOIDED');
+  });
+
+  it('defines atomic row-locked RPC and idempotent stock restoration in docs/pending-migrations/order_item_voids.sql', () => {
+    const sql = readFileSync(
+      join(process.cwd(), 'docs', 'pending-migrations', 'order_item_voids.sql'),
+      'utf8'
+    );
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.rpc_void_order_item');
+    expect(sql).toContain('FOR UPDATE');
+    expect(sql).toContain('ORDER_CANCEL_RESTORE');
+    expect(sql).toContain('ON CONFLICT (idempotency_key) DO NOTHING');
+    expect(sql).toContain('INSERT INTO public.order_status_history');
+    expect(sql).toContain("SET status = 'FAILED'");
   });
 });
