@@ -19,8 +19,8 @@ POST r/[restaurantSlug]/table/[qrToken]/join|Join a table session|restaurantSlug
 GET kitchen/orders|List kitchen tickets|view=active or history; cursor, status, search, stationId optional|tickets, nextCursor, stockAlerts, overdueThresholdMinutes|auto
 PATCH orders/[orderId]/status|Advance or cancel an order|updateOrderStatus|{order}|auto
 GET staff/floor|Load floor overview|—|tables, orders, alerts|auto
-GET staff/alerts|List floor alerts|includeResolved=true optional|{alerts}|auto
-PATCH staff/alerts/[alertId]|Acknowledge or resolve alert|alertAction|{alert}|auto
+GET staff/alerts|List floor alerts|includeResolved=true optional|{alerts, currentActor, assignableStaff}|auto
+PATCH staff/alerts/[alertId]|Acknowledge, resolve, or assign alert|alertAction|{alert}|auto
 POST staff/orders/[orderId]/confirm-cash|Confirm cash collection|confirmCashPayment optional|payment confirmation result|auto
 POST table-sessions/[sessionId]/transfer|Transfer a table session|{toTableId: UUID}|{session}|auto
 POST table-sessions/[sessionId]/close|Close a table session|sessionId|{session}|auto
