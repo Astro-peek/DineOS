@@ -99,6 +99,10 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | `POST /api/admin/inventory` | Create ingredient | createIngredient | {ingredient} (201) | Staff: OWNER, MANAGER · INVENTORY_MANAGE |
 | `POST /api/admin/inventory/[ingredientId]/adjust` | Record stock movement | adjustStock | movement result | Staff: OWNER, MANAGER · INVENTORY_MANAGE |
 | `GET /api/admin/inventory/export` | Download inventory CSV | type=stock or movements; from,to optional | CSV attachment | Staff: OWNER, MANAGER, KITCHEN · INVENTORY_VIEW |
+| `GET /api/admin/inventory/stocktakes` | List recent stocktakes | — | {stocktakes} | Staff: OWNER, MANAGER · INVENTORY_VIEW |
+| `POST /api/admin/inventory/stocktakes` | Start a stocktake | createStocktake | {id, replayed} (201, or 200 when replayed) | Staff: OWNER, MANAGER · INVENTORY_MANAGE |
+| `GET /api/admin/inventory/stocktakes/[stocktakeId]` | Get a stocktake with its lines | stocktakeId | {stocktake} | Staff: OWNER, MANAGER · INVENTORY_VIEW |
+| `PATCH /api/admin/inventory/stocktakes/[stocktakeId]` | Save counts, submit, reopen, post or cancel | stocktakeAction | {stocktake} | Staff: OWNER, MANAGER · INVENTORY_MANAGE |
 | `POST /api/admin/recipes` | Create or update recipe | upsertRecipe | {recipe} | Staff: OWNER, MANAGER · INVENTORY_MANAGE |
 
 ### Shared
@@ -162,6 +166,8 @@ Named request schemas below correspond to exports in [schemas.ts](../src/lib/val
 - **staffUpdate** — `{ fullName?: string [2–120]; role?: OWNER / MANAGER / WAITER / KITCHEN; department?: string […–80] or null; assignedSection?: string […–80] or null; permissions?: array of string; status?: ACTIVE / SUSPENDED / REVOKED }`
 - **submitFeedback** — `{ orderId: uuid; overallRating: integer [1–5]; foodRating: integer [1–5]; serviceRating: integer [1–5]; waitTimeRating: integer [1–5]; review?: string […–1000] or ; isComplaint?: boolean = false }`
 - **supportRequestAction** — `{ action: ASSIGN; expectedVersion: integer (> 0); assigneeUserId: uuid }` or `{ action: RESPOND / ADD_NOTE; expectedVersion: integer (> 0); message: string [1–1000] }` or `{ action: RESOLVE; expectedVersion: integer (> 0); message?: string […–1000] }` or `{ action: REOPEN; expectedVersion: integer (> 0) }`
+- **createStocktake** — `{ requestId: uuid; ingredientIds?: uuid[] (1–5000); notes?: string […–500] }`
+- **stocktakeAction** — `{ action: SAVE_COUNTS; counts: { lineId: uuid; expectedVersion: integer (> 0); countedQuantity?: number (>= 0, 3 decimals) or null; note?: string […–300] or null }[] }` or `{ action: SUBMIT / REOPEN / CANCEL; expectedVersion: integer (> 0) }` or `{ action: POST; expectedVersion: integer (> 0); confirmMaterialVariances?: boolean }`
 - **updateOrderStatus** — `{ status: ACCEPTED / PREPARING / READY / SERVED / COMPLETED / CANCELLED; notes?: string […–300] }`
 - **updateTable** — `{ tableNumber?: string [1–24]; section?: string […–60]; capacity?: integer [1–40]; isActive?: boolean; assignedWaiterId?: uuid or null }`
 - **upsertRecipe** — `{ menuItemId: uuid; instructions?: string […–1000] or ; ingredients: array of { ingredientId: uuid; quantityRequired: number (> 0) } }`

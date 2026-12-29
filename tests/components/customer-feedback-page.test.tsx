@@ -113,4 +113,39 @@ describe('customer feedback page', () => {
     await waitFor(() => expect(select().options).toHaveLength(1));
     expectForm('c', [4, 4, 4, 4], 'Added review', false);
   });
+
+  it('loads older orders via cursor without duplicating or resetting selected order and unsaved form', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ orders: [newest, added], nextCursor: 'cursor-1', hasMore: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ orders: [added, older], nextCursor: null, hasMore: false }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <LocaleProvider>
+        <CustomerFeedbackPage />
+      </LocaleProvider>
+    );
+
+    await screen.findByLabelText('Select served order');
+    // Select a non-default order ('c') and enter unsaved feedback
+    fireEvent.change(select(), { target: { value: 'c' } });
+    fireEvent.change(reviewBox(), { target: { value: 'Unsaved draft' } });
+
+    const loadMoreBtn = await screen.findByRole('button', { name: /load older orders/i });
+    fireEvent.click(loadMoreBtn);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls[1][0]).toContain('cursor=cursor-1');
+    await waitFor(() => expect(select().options).toHaveLength(3));
+    expect(select().value).toBe('c');
+    expect(reviewBox().value).toBe('Unsaved draft');
+  });
 });
