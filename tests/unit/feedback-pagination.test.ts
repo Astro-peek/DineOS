@@ -4,8 +4,8 @@ const mocks = vi.hoisted(() => {
   const baseTime = new Date('2026-12-01T12:00:00.000Z').getTime();
   const orders = Array.from({ length: 25 }, (_, i) => {
     const idx = i + 1;
-    // Give orders 5, 6, 7 identical timestamps to test (created_at, id) tie-breaking
-    const tsOffset = idx >= 5 && idx <= 7 ? 5 : idx;
+    // Give orders 15, 16, 17 identical timestamps so they straddle the 10th/11th page boundary
+    const tsOffset = idx >= 15 && idx <= 17 ? 15 : idx;
     return {
       id: `00000000-0000-4000-8000-${String(idx).padStart(12, '0')}`,
       restaurant_id: '22222222-2222-4222-8222-222222222222',
