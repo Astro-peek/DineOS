@@ -1,5 +1,6 @@
 import type { LanguageConfig, MenuTranslations } from '@/lib/i18n/locales';
 import type { AvailabilityWindow, MenuAvailabilityReason } from '@/services/menu/availability';
+import type { SupportCategory, SupportEventKind, SupportStatus } from '@/services/support/logic';
 
 export type MemberRole = 'OWNER' | 'MANAGER' | 'WAITER' | 'KITCHEN' | 'CUSTOMER';
 export type MemberStatus = 'INVITED' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
@@ -568,6 +569,34 @@ export interface DbAlertRow {
   resolved_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DbSupportRequestRow {
+  id: string;
+  restaurant_id: string;
+  order_id: string;
+  customer_id: string | null;
+  guest_session_id: string | null;
+  category: SupportCategory;
+  description: string;
+  status: SupportStatus;
+  assigned_to: string | null;
+  idempotency_key: string;
+  version: number;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DbSupportRequestEventRow {
+  id: string;
+  restaurant_id: string;
+  request_id: string;
+  kind: SupportEventKind;
+  is_public: boolean;
+  actor_user_id: string | null;
+  message: string | null;
+  created_at: string;
 }
 
 export interface DbNotificationRow {

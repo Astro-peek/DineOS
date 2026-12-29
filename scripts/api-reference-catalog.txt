@@ -11,6 +11,8 @@ GET customer/orders|List customer orders|cursor, limit (1–50, default 50) opti
 POST customer/orders|Place a table order|placeOrder|{order} (201), 409 outside opening hours|Active dining session
 GET customer/orders/[orderId]|Get order detail|orderId|{order}|Customer or dining context
 POST customer/orders/[orderId]/cancel|Cancel an eligible order|orderId|{order}|Customer or dining context
+GET customer/orders/[orderId]/support-requests|List order issue reports|orderId|{requests, reportableCategories}|Customer or dining context
+POST customer/orders/[orderId]/support-requests|Report a problem with an order|createSupportRequest|{id, replayed} (201, or 200 when replayed)|Customer or dining context
 GET customer/profile|Read customer profile|—|{profile}|Customer account
 PATCH customer/profile|Update customer profile|customerProfileUpdate|{profile}|Customer account
 GET customer/requests|List table requests|—|{requests}|Dining context
@@ -21,6 +23,8 @@ PATCH orders/[orderId]/status|Advance or cancel an order|updateOrderStatus|{orde
 GET staff/floor|Load floor overview|—|tables, orders, alerts|auto
 GET staff/alerts|List floor alerts|includeResolved=true optional|{alerts, currentActor, assignableStaff}|auto
 PATCH staff/alerts/[alertId]|Acknowledge, resolve, or assign alert|alertAction|{alert}|auto
+GET staff/support-requests|List order issue reports|view=open or resolved|{requests, currentUserId, canAssignOthers, assignableStaff}|auto
+PATCH staff/support-requests/[requestId]|Assign, reply to, note, resolve or reopen a report|supportRequestAction|{request}|auto
 POST staff/orders/[orderId]/confirm-cash|Confirm cash collection|confirmCashPayment optional|payment confirmation result|auto
 POST table-sessions/[sessionId]/transfer|Transfer a table session|{toTableId: UUID}|{session}|auto
 POST table-sessions/[sessionId]/close|Close a table session|sessionId|{session}|auto
