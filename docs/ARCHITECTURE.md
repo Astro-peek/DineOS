@@ -142,6 +142,8 @@ README for the exact setup steps):
    atomically under a row lock.
 7. `00030_order_support_requests.sql` — adds customer order issue reports and
    their history. See [Order support requests](./ORDER_SUPPORT_REQUESTS.md).
+8. `00032_menu_image_lifecycle.sql` — tracks uploaded menu images and their
+   cleanup. See [Menu images](./MENU_IMAGES.md).
 
 `supabase/seed.sql` (or `npm run db:seed`) loads the demo restaurant.
 

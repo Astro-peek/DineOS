@@ -78,7 +78,8 @@ Successful responses usually use HTTP 200, with 201 for creation where shown. Er
 | `PATCH /api/admin/menu/[itemId]` | Update menu item | partial menuItem | {item} | Staff: OWNER, MANAGER · MENU_MANAGE |
 | `DELETE /api/admin/menu/[itemId]` | Remove menu item | itemId | {item} | Staff: OWNER, MANAGER · MENU_MANAGE |
 | `PATCH /api/admin/menu/translations` | Update menu translations | menuTranslationUpdate | {ok,id} | Staff: OWNER, MANAGER · MENU_MANAGE |
-| `POST /api/admin/menu/upload` | Upload menu image | multipart file (up to 5 MB) | {url} | Staff: OWNER, MANAGER · MENU_MANAGE |
+| `POST /api/admin/menu/upload` | Upload menu image | multipart file (up to 5 MB) | {id, url, cardUrl} | Staff: OWNER, MANAGER · MENU_MANAGE |
+| `DELETE /api/admin/menu/upload` | Discard uploaded images that no dish uses | {imageIds: uuid[] (1–50)} | 204, no content | Staff: OWNER, MANAGER · MENU_MANAGE |
 | `GET /api/admin/menu/csv` | Download menu CSV | download=template or export | CSV attachment | Staff: OWNER, MANAGER · MENU_MANAGE |
 | `POST /api/admin/menu/csv` | Preview or apply CSV import | {csv: string, mode: preview or apply} | {preview} or {report} | Staff: OWNER, MANAGER · MENU_MANAGE |
 | `GET /api/admin/orders` | List paginated orders | status, paymentStatus, search, from, to, page, pageSize (10–100) | orders, total, page, pageSize | Staff: OWNER, MANAGER · ORDERS_VIEW |

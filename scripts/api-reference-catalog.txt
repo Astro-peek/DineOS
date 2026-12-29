@@ -49,7 +49,8 @@ POST admin/menu|Create menu item|menuItem|{item} (201)|auto
 PATCH admin/menu/[itemId]|Update menu item|partial menuItem|{item}|auto
 DELETE admin/menu/[itemId]|Remove menu item|itemId|{item}|auto
 PATCH admin/menu/translations|Update menu translations|menuTranslationUpdate|{ok,id}|auto
-POST admin/menu/upload|Upload menu image|multipart file (up to 5 MB)|{url}|auto
+POST admin/menu/upload|Upload menu image|multipart file (up to 5 MB)|{id, url, cardUrl}|auto
+DELETE admin/menu/upload|Discard uploaded images that no dish uses|{imageIds: uuid[] (1–50)}|204, no content|auto
 GET admin/menu/csv|Download menu CSV|download=template or export|CSV attachment|auto
 POST admin/menu/csv|Preview or apply CSV import|{csv: string, mode: preview or apply}|{preview} or {report}|auto
 GET admin/orders|List paginated orders|status, paymentStatus, search, from, to, page, pageSize (10–100)|orders, total, page, pageSize|auto
