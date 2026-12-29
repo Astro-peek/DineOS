@@ -139,6 +139,11 @@ test.describe('kitchen', () => {
     await page.goto('/kitchen');
     await expect(page.getByText('Test Biryani').first()).toBeVisible();
     await check(page, 'kitchen-board');
+
+    await page.context().setOffline(true);
+    await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+    await expect(page.getByText('Test Biryani').first()).toBeVisible();
+    await check(page, 'kitchen-offline');
   });
 
   test('board with no orders', async ({ page }) => {
