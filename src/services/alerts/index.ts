@@ -412,13 +412,13 @@ export async function updateAlertStatus(
     throw new DomainError('Alert not found.', 404);
   }
 
-  if (existing.status === 'RESOLVED') {
+  const nextStatus = action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
+  if (existing.status === 'RESOLVED' || existing.status === nextStatus) {
     const [enriched] = await enrichAlertsWithAssignees(db, [existing]);
     return enriched;
   }
 
   const nowIso = new Date().toISOString();
-  const nextStatus = action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
 
   const basePatch = {
     status: nextStatus,
@@ -444,7 +444,7 @@ export async function updateAlertStatus(
         })
         .eq('id', existing.id)
         .eq('restaurant_id', actor.restaurantId)
-        .neq('status', 'RESOLVED')
+        .eq('status', existing.status)
         .is('assigned_to', null)
         .select('*')
         .maybeSingle<DbAlertRow>(),
@@ -459,7 +459,7 @@ export async function updateAlertStatus(
         .update(basePatch)
         .eq('id', existing.id)
         .eq('restaurant_id', actor.restaurantId)
-        .neq('status', 'RESOLVED')
+        .eq('status', existing.status)
         .select('*')
         .maybeSingle<DbAlertRow>(),
       'updateAlertStatus'
@@ -478,6 +478,9 @@ export async function updateAlertStatus(
     );
     if (!latest) {
       throw new DomainError('Alert not found.', 404);
+    }
+    if (latest.status !== nextStatus) {
+      throw new DomainError('Alert changed. Refresh and try again.', 409);
     }
     const [enriched] = await enrichAlertsWithAssignees(db, [latest]);
     return enriched;
