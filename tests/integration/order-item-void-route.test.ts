@@ -22,9 +22,69 @@ vi.mock('@/lib/db', async () => {
 
 import { AuthError } from '@/lib/auth/session';
 import { POST } from '@/app/api/admin/orders/[orderId]/items/[itemId]/void/route';
+import { calculateOrderPricing } from '@/services/orders/logic';
 import type { DbOrderItemRow, DbOrderItemVoidRow, DbOrderRow } from '@/types/database';
 
-function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus?: DbOrderRow['status'] }) {
+function createLockedDbHarness(options?: {
+  failRpc?: boolean;
+  initialOrderStatus?: DbOrderRow['status'];
+  includeSecondItem?: boolean;
+  memberRoles?: Record<string, string>;
+}) {
+  const taxConfig = { taxRatePercent: 5, serviceChargePercent: 0, pricesIncludeTax: false };
+  const items: DbOrderItemRow[] = [
+    {
+      id: 'item-1',
+      restaurant_id: 'rest-1',
+      order_id: 'ord-1',
+      menu_item_id: 'dish-1',
+      item_name_snapshot: 'Margherita Pizza',
+      quantity: 2,
+      unit_price_snapshot_paise: 20000,
+      customization_snapshot: [
+        {
+          customizationId: 'opt-cheese',
+          groupName: 'Extras',
+          optionType: 'ADDON',
+          name: 'Extra Cheese',
+          priceDeltaPaise: 5000,
+        },
+      ],
+      special_instructions: null,
+      total_price_paise: 50000,
+      voided_quantity: 0,
+      void_status: 'ACTIVE',
+      created_at: '2026-12-28T10:00:00Z',
+    },
+  ];
+  if (options?.includeSecondItem) {
+    items.push({
+      id: 'item-2',
+      restaurant_id: 'rest-1',
+      order_id: 'ord-1',
+      menu_item_id: 'dish-2',
+      item_name_snapshot: 'Garlic Bread',
+      quantity: 2,
+      unit_price_snapshot_paise: 10000,
+      customization_snapshot: [],
+      special_instructions: null,
+      total_price_paise: 20000,
+      voided_quantity: 0,
+      void_status: 'ACTIVE',
+      created_at: '2026-12-28T10:00:00Z',
+    });
+  }
+
+  const initialPricing = calculateOrderPricing(
+    items.map((it) => ({
+      quantity: it.quantity,
+      basePricePaise: it.unit_price_snapshot_paise,
+      customizations: it.customization_snapshot,
+    })),
+    taxConfig,
+    0
+  );
+
   const order: DbOrderRow = {
     id: 'ord-1',
     restaurant_id: 'rest-1',
@@ -34,11 +94,11 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
     guest_session_id: null,
     order_number: 101,
     status: options?.initialOrderStatus ?? 'ACCEPTED',
-    subtotal_paise: 50000,
-    tax_amount_paise: 2500,
-    service_charge_paise: 0,
-    discount_amount_paise: 0,
-    total_amount_paise: 52500,
+    subtotal_paise: initialPricing.subtotalPaise,
+    tax_amount_paise: initialPricing.taxAmountPaise,
+    service_charge_paise: initialPricing.serviceChargePaise,
+    discount_amount_paise: initialPricing.discountAmountPaise,
+    total_amount_paise: initialPricing.totalAmountPaise,
     payment_status: 'PENDING',
     preferred_payment_method: null,
     special_instructions: null,
@@ -48,34 +108,12 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
     updated_at: '2026-12-28T10:00:00Z',
   };
 
-  const item: DbOrderItemRow = {
-    id: 'item-1',
-    restaurant_id: 'rest-1',
-    order_id: 'ord-1',
-    menu_item_id: 'dish-1',
-    item_name_snapshot: 'Margherita Pizza',
-    quantity: 2,
-    unit_price_snapshot_paise: 20000,
-    customization_snapshot: [
-      {
-        customizationId: 'opt-cheese',
-        groupName: 'Extras',
-        optionType: 'ADDON',
-        name: 'Extra Cheese',
-        priceDeltaPaise: 5000,
-      },
-    ],
-    special_instructions: null,
-    total_price_paise: 50000,
-    voided_quantity: 0,
-    void_status: 'ACTIVE',
-    created_at: '2026-12-28T10:00:00Z',
-  };
-
+  const memberRoles: Record<string, string> = options?.memberRoles ?? { 'mgr-1': 'MANAGER' };
   const voids: DbOrderItemVoidRow[] = [];
   const stockMovements = new Map<string, { ingredientId: string; delta: number }>();
   const inventory = new Map<string, number>([['ing-cheese', 10]]);
   const statusHistory: Array<{ from: string; to: string }> = [];
+  const rpcCalls: Array<Record<string, unknown>> = [];
   let lockChain: Promise<void> = Promise.resolve();
 
   const withOrderLock = async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -106,13 +144,7 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
           return { data: match ? { ...order } : null, error: null };
         }
         if (table === 'restaurants') {
-          return {
-            data: {
-              id: 'rest-1',
-              tax_config: { taxRatePercent: 5, serviceChargePercent: 0, pricesIncludeTax: false },
-            },
-            error: null,
-          };
+          return { data: { id: 'rest-1', tax_config: taxConfig }, error: null };
         }
         if (table === 'recipes') {
           return { data: { id: 'recipe-1' }, error: null };
@@ -121,7 +153,9 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
       },
       then: (resolve: (val: { data: unknown; error: null }) => unknown) => {
         if (table === 'order_items') {
-          return Promise.resolve({ data: [{ ...item }], error: null }).then(resolve);
+          return Promise.resolve({ data: items.map((it) => ({ ...it })), error: null }).then(
+            resolve
+          );
         }
         if (table === 'order_item_voids') {
           return Promise.resolve({ data: [...voids], error: null }).then(resolve);
@@ -147,6 +181,7 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
       if (name !== 'rpc_void_order_item') {
         return { data: null, error: { message: `Unexpected RPC ${name}` } };
       }
+      rpcCalls.push({ ...args });
       // Yield so concurrent callers overlap before acquiring the simulated row lock.
       await Promise.resolve();
       return withOrderLock(async () => {
@@ -156,39 +191,76 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
             error: { message: 'simulated database transaction failure', code: 'P0001' },
           };
         }
+        // Assert caller never passes client-controlled role or precomputed pricing totals.
+        expect(args).not.toHaveProperty('p_actor_role');
+        expect(args).not.toHaveProperty('p_subtotal_paise');
+        expect(args).not.toHaveProperty('p_tax_amount_paise');
+        expect(args).not.toHaveProperty('p_service_charge_paise');
+        expect(args).not.toHaveProperty('p_discount_amount_paise');
+        expect(args).not.toHaveProperty('p_total_amount_paise');
+
+        const actorId = String(args.p_actor_user_id);
+        const actorRole = memberRoles[actorId];
+        if (!actorRole || !['OWNER', 'MANAGER'].includes(actorRole)) {
+          return {
+            data: null,
+            error: {
+              message:
+                'RESTRO_ERR:403:Active OWNER or MANAGER membership is required to void order items.',
+              code: 'P0001',
+            },
+          };
+        }
+
+        const targetItem = items.find((it) => it.id === String(args.p_order_item_id));
+        if (!targetItem) {
+          return { data: null, error: { message: 'RESTRO_ERR:404:Order item not found.', code: 'P0001' } };
+        }
+
         const qty = Number(args.p_quantity_voided);
         const key = String(args.p_idempotency_key);
-        const existing = voids.find((v) => v.order_item_id === item.id && v.idempotency_key === key);
+        const existing = voids.find(
+          (v) => v.order_item_id === targetItem.id && v.idempotency_key === key
+        );
         if (existing) {
           return {
             data: {
               duplicate: true,
               voidId: existing.id,
-              orderItemId: item.id,
+              orderItemId: targetItem.id,
+              actorRole: existing.voided_by_role,
               quantityVoided: 0,
-              nextVoidedQuantity: item.voided_quantity ?? 0,
-              nextItemStatus: item.void_status ?? 'ACTIVE',
+              nextVoidedQuantity: targetItem.voided_quantity ?? 0,
+              nextItemStatus: targetItem.void_status ?? 'ACTIVE',
               inventoryRestored: existing.inventory_restored,
               restoredIngredientCount: 0,
+              subtotalPaise: order.subtotal_paise,
+              discountAmountPaise: order.discount_amount_paise,
+              taxAmountPaise: order.tax_amount_paise,
+              serviceChargePaise: order.service_charge_paise,
+              totalAmountPaise: order.total_amount_paise,
               parentOrderStatus: order.status,
               parentOrderStatusTransitioned: false,
             },
             error: null,
           };
         }
-        const prevVoided = item.voided_quantity ?? 0;
-        if (prevVoided + qty > item.quantity) {
+
+        const prevVoided = targetItem.voided_quantity ?? 0;
+        if (prevVoided + qty > targetItem.quantity) {
           return {
             data: null,
             error: {
-              message: `RESTRO_ERR:409:Cannot void ${qty} units; only ${item.quantity - prevVoided} active unit(s) remain.`,
+              message: `RESTRO_ERR:409:Cannot void ${qty} units; only ${targetItem.quantity - prevVoided} active unit(s) remain.`,
               code: 'P0001',
             },
           };
         }
-        item.voided_quantity = prevVoided + qty;
-        item.void_status = item.voided_quantity >= item.quantity ? 'VOIDED' : 'PARTIALLY_VOIDED';
-        const mvKey = `void_restore:${item.id}:${key}:ing-cheese`;
+        targetItem.voided_quantity = prevVoided + qty;
+        targetItem.void_status =
+          targetItem.voided_quantity >= targetItem.quantity ? 'VOIDED' : 'PARTIALLY_VOIDED';
+
+        const mvKey = `void_restore:${targetItem.id}:${key}:ing-cheese`;
         let restoredCount = 0;
         if (!stockMovements.has(mvKey)) {
           const delta = 0.25 * qty;
@@ -200,11 +272,11 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
           id: `void-${voids.length + 1}`,
           restaurant_id: order.restaurant_id,
           order_id: order.id,
-          order_item_id: item.id,
+          order_item_id: targetItem.id,
           quantity_voided: qty,
           reason: String(args.p_reason),
-          voided_by: String(args.p_actor_user_id),
-          voided_by_role: args.p_actor_role as 'OWNER' | 'MANAGER',
+          voided_by: actorId,
+          voided_by_role: actorRole as 'OWNER' | 'MANAGER',
           manager_override: Boolean(args.p_manager_override),
           idempotency_key: key,
           inventory_restored: restoredCount > 0,
@@ -212,28 +284,47 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
         };
         voids.push(voidRow);
 
-        const allVoided = item.voided_quantity >= item.quantity;
+        // Recalculate totals transactionally inside the lock from ALL live locked order_items.
+        const nextPricing = calculateOrderPricing(
+          items.map((it) => ({
+            quantity: Math.max(0, it.quantity - (it.voided_quantity ?? 0)),
+            basePricePaise: it.unit_price_snapshot_paise,
+            customizations: it.customization_snapshot,
+          })),
+          taxConfig,
+          order.discount_amount_paise
+        );
+
+        const allVoided = items.every((it) => (it.voided_quantity ?? 0) >= it.quantity);
         let transitioned = false;
         if (allVoided && ['PLACED', 'ACCEPTED', 'PREPARING'].includes(order.status)) {
           statusHistory.push({ from: order.status, to: 'CANCELLED' });
           order.status = 'CANCELLED';
           transitioned = true;
         }
-        order.subtotal_paise = Number(args.p_subtotal_paise);
-        order.tax_amount_paise = Number(args.p_tax_amount_paise);
-        order.total_amount_paise = Number(args.p_total_amount_paise);
+        order.subtotal_paise = nextPricing.subtotalPaise;
+        order.discount_amount_paise = nextPricing.discountAmountPaise;
+        order.tax_amount_paise = nextPricing.taxAmountPaise;
+        order.service_charge_paise = nextPricing.serviceChargePaise;
+        order.total_amount_paise = nextPricing.totalAmountPaise;
 
         return {
           data: {
             duplicate: false,
             voidId: voidRow.id,
-            orderItemId: item.id,
+            orderItemId: targetItem.id,
+            actorRole,
             quantityVoided: qty,
-            nextVoidedQuantity: item.voided_quantity,
-            nextItemStatus: item.void_status,
+            nextVoidedQuantity: targetItem.voided_quantity,
+            nextItemStatus: targetItem.void_status,
             allItemsVoided: allVoided,
             inventoryRestored: restoredCount > 0,
             restoredIngredientCount: restoredCount,
+            subtotalPaise: nextPricing.subtotalPaise,
+            discountAmountPaise: nextPricing.discountAmountPaise,
+            taxAmountPaise: nextPricing.taxAmountPaise,
+            serviceChargePaise: nextPricing.serviceChargePaise,
+            totalAmountPaise: nextPricing.totalAmountPaise,
             parentOrderStatus: order.status,
             parentOrderStatusTransitioned: transitioned,
           },
@@ -243,7 +334,7 @@ function createLockedDbHarness(options?: { failRpc?: boolean; initialOrderStatus
     },
   };
 
-  return { db, order, item, voids, stockMovements, inventory, statusHistory };
+  return { db, order, items, item: items[0], voids, stockMovements, inventory, statusHistory, rpcCalls };
 }
 
 beforeEach(() => {
@@ -369,5 +460,78 @@ describe('POST /api/admin/orders/[orderId]/items/[itemId]/void (#119)', () => {
     expect(harness.item.void_status).toBe('ACTIVE');
     expect(harness.inventory.get('ing-cheese')).toBe(10);
     expect(harness.order.status).toBe('ACCEPTED');
+  });
+
+  it('recalculates authoritative totals inside the lock when two different items are voided concurrently', async () => {
+    const harness = createLockedDbHarness({ includeSecondItem: true });
+    mocks.requireRestaurantAccess.mockResolvedValue({
+      userId: 'mgr-1',
+      restaurantId: 'rest-1',
+      role: 'MANAGER',
+    });
+    mocks.requireSupabaseDb.mockReturnValue(harness.db);
+
+    const makeReq = (itemId: string, quantity: number, key: string) =>
+      POST(
+        new Request(`http://localhost/api/admin/orders/ord-1/items/${itemId}/void`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quantity,
+            reason: 'Guest updated order',
+            idempotencyKey: key,
+          }),
+        }),
+        { params: Promise.resolve({ orderId: 'ord-1', itemId }) }
+      );
+
+    // Both requests read the original order state (2 pizzas @ 25000 + 2 garlic bread @ 10000 = 70000 subtotal).
+    // Voiding 1 pizza and 2 garlic bread concurrently must leave EXACTLY 1 pizza (25000 subtotal, 1250 tax, 26250 total).
+    const [resItem1, resItem2] = await Promise.all([
+      makeReq('item-1', 1, 'concurrent-diff-item-001'),
+      makeReq('item-2', 2, 'concurrent-diff-item-002'),
+    ]);
+
+    expect([resItem1.status, resItem2.status]).toEqual([200, 200]);
+    expect(harness.items[0].voided_quantity).toBe(1);
+    expect(harness.items[0].void_status).toBe('PARTIALLY_VOIDED');
+    expect(harness.items[1].voided_quantity).toBe(2);
+    expect(harness.items[1].void_status).toBe('VOIDED');
+
+    // Final persisted order totals MUST reflect BOTH voids (no stale overwrite).
+    expect(harness.order.subtotal_paise).toBe(25000);
+    expect(harness.order.tax_amount_paise).toBe(1250);
+    expect(harness.order.total_amount_paise).toBe(26250);
+    expect(harness.order.status).toBe('ACCEPTED');
+    expect(harness.voids).toHaveLength(2);
+    expect(harness.stockMovements.size).toBe(2);
+    expect(harness.inventory.get('ing-cheese')).toBe(10.75);
+  });
+
+  it('rejects void attempts when RPC membership verification fails even if route access passed', async () => {
+    const harness = createLockedDbHarness({ memberRoles: { 'mgr-1': 'WAITER' } });
+    mocks.requireRestaurantAccess.mockResolvedValue({
+      userId: 'mgr-1',
+      restaurantId: 'rest-1',
+      role: 'MANAGER',
+    });
+    mocks.requireSupabaseDb.mockReturnValue(harness.db);
+
+    const res = await POST(
+      new Request('http://localhost/api/admin/orders/ord-1/items/item-1/void', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quantity: 1,
+          reason: 'Out of stock',
+          idempotencyKey: 'unauth-rpc-key-001',
+        }),
+      }),
+      { params: Promise.resolve({ orderId: 'ord-1', itemId: 'item-1' }) }
+    );
+
+    expect(res.status).toBe(403);
+    expect(harness.voids).toHaveLength(0);
+    expect(harness.inventory.get('ing-cheese')).toBe(10);
   });
 });

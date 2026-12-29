@@ -44,6 +44,7 @@ import {
   ItemVoidError,
   orderItemVoidRequestSchema,
   planOrderItemVoid,
+  reconcilePaymentsAfterVoid,
   type ComputedItemVoidPlan,
   type RecipeIngredientShare,
 } from '@/services/orders/item-voids';
@@ -1208,12 +1209,18 @@ export interface VoidOrderItemRpcResult {
   duplicate: boolean;
   voidId: string;
   orderItemId: string;
+  actorRole?: string;
   quantityVoided: number;
   nextVoidedQuantity: number;
   nextItemStatus: 'ACTIVE' | 'PARTIALLY_VOIDED' | 'VOIDED';
   allItemsVoided?: boolean;
   inventoryRestored: boolean;
   restoredIngredientCount?: number;
+  subtotalPaise?: number;
+  discountAmountPaise?: number;
+  taxAmountPaise?: number;
+  serviceChargePaise?: number;
+  totalAmountPaise?: number;
   parentOrderStatus: OrderStatus;
   parentOrderStatusTransitioned: boolean;
 }
@@ -1352,33 +1359,47 @@ export async function voidOrderItem(
     };
   }
 
-  // Execute the entire void atomically inside Postgres (row-locked order + order_item,
-  // idempotent stock_movements + inventory restoration, order_item_voids audit row,
-  // recalculated totals, and parent order cancellation when all items are voided).
+  // Execute the entire void atomically inside Postgres (service_role-restricted, verifies
+  // active OWNER/MANAGER membership directly in restaurant_members, row-locks order +
+  // order_items, restores inventory idempotently, inserts order_item_voids, recalculates
+  // order totals from the latest locked items, and cancels the order when all items are voided).
   const rpcResult = unwrapData<VoidOrderItemRpcResult>(
     await db.rpc('rpc_void_order_item', {
       p_restaurant_id: actor.restaurantId,
       p_order_id: order.id,
       p_order_item_id: targetItem.id,
       p_actor_user_id: actor.userId,
-      p_actor_role: actor.role,
       p_quantity_voided: plan.quantityVoided,
       p_reason: parsed.data.reason,
       p_idempotency_key: parsed.data.idempotencyKey,
       p_manager_override: Boolean(parsed.data.managerOverride),
-      p_subtotal_paise: plan.pricing.subtotalPaise,
-      p_tax_amount_paise: plan.pricing.taxAmountPaise,
-      p_service_charge_paise: plan.pricing.serviceChargePaise,
-      p_discount_amount_paise: plan.pricing.discountAmountPaise,
-      p_total_amount_paise: plan.pricing.totalAmountPaise,
     }),
     'rpc_void_order_item'
   );
+
+  const pricing =
+    rpcResult.totalAmountPaise !== undefined
+      ? {
+          subtotalPaise: rpcResult.subtotalPaise ?? plan.pricing.subtotalPaise,
+          discountAmountPaise: rpcResult.discountAmountPaise ?? plan.pricing.discountAmountPaise,
+          taxAmountPaise: rpcResult.taxAmountPaise ?? plan.pricing.taxAmountPaise,
+          serviceChargePaise: rpcResult.serviceChargePaise ?? plan.pricing.serviceChargePaise,
+          totalAmountPaise: rpcResult.totalAmountPaise,
+        }
+      : plan.pricing;
+
+  const paymentReconciliation = reconcilePaymentsAfterVoid({
+    settledPaidPaise,
+    newTotalPaise: pricing.totalAmountPaise,
+    hasSplitPayments,
+  });
 
   return {
     duplicate: Boolean(rpcResult.duplicate),
     voided: {
       ...plan,
+      pricing,
+      paymentReconciliation,
       voidId: rpcResult.voidId,
       nextVoidedQuantity: rpcResult.nextVoidedQuantity,
       nextItemStatus: rpcResult.nextItemStatus,

@@ -31,8 +31,10 @@ CREATE INDEX IF NOT EXISTS idx_order_item_voids_order
 ALTER TABLE public.order_item_voids ENABLE ROW LEVEL SECURITY;
 
 -- Atomic, row-locked item-level order void RPC.
--- Serializes concurrent void requests on the same order (even with distinct idempotency keys),
--- preserves original order_items rows, recalculates totals atomically, restores inventory
+-- Restricted strictly to service_role, independently verifies caller identity and active
+-- OWNER/MANAGER membership in restaurant_members, serializes concurrent void requests on
+-- the same order (even across different items or distinct idempotency keys), recalculates
+-- order totals transactionally from the latest locked order_items rows, restores inventory
 -- idempotently into stock_movements + inventory, and reconciles parent order lifecycle when
 -- every unit on the order has been voided.
 CREATE OR REPLACE FUNCTION public.rpc_void_order_item(
@@ -40,25 +42,30 @@ CREATE OR REPLACE FUNCTION public.rpc_void_order_item(
   p_order_id uuid,
   p_order_item_id uuid,
   p_actor_user_id uuid,
-  p_actor_role text,
   p_quantity_voided integer,
   p_reason text,
   p_idempotency_key text,
-  p_manager_override boolean DEFAULT false,
-  p_subtotal_paise integer DEFAULT 0,
-  p_tax_amount_paise integer DEFAULT 0,
-  p_service_charge_paise integer DEFAULT 0,
-  p_discount_amount_paise integer DEFAULT 0,
-  p_total_amount_paise integer DEFAULT 0
+  p_manager_override boolean DEFAULT false
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  v_actor_role text;
   v_order public.orders%ROWTYPE;
   v_item public.order_items%ROWTYPE;
   v_existing public.order_item_voids%ROWTYPE;
+  v_tax_config jsonb;
+  v_tax_rate numeric := 0;
+  v_service_rate numeric := 0;
+  v_prices_include_tax boolean := false;
+  v_subtotal_paise integer := 0;
+  v_discount_amount_paise integer := 0;
+  v_taxable_base integer := 0;
+  v_tax_amount_paise integer := 0;
+  v_service_charge_paise integer := 0;
+  v_total_amount_paise integer := 0;
   v_prev_voided integer;
   v_next_voided integer;
   v_next_status text;
@@ -74,8 +81,31 @@ DECLARE
   v_next_qty numeric(12,3);
   v_mv_key text;
 BEGIN
-  IF p_actor_role NOT IN ('OWNER', 'MANAGER') THEN
-    RAISE EXCEPTION 'RESTRO_ERR:403:Role % is not permitted to void order items.', p_actor_role
+  IF p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'RESTRO_ERR:403:Authenticated actor is required to void order items.'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  -- Defense-in-depth: even if execution privileges are ever widened beyond service_role,
+  -- disallow caller-supplied actor impersonation.
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    IF auth.uid() IS NULL OR auth.uid() <> p_actor_user_id THEN
+      RAISE EXCEPTION 'RESTRO_ERR:403:Authenticated caller does not match actor identity.'
+        USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+
+  -- Independently verify active restaurant membership and role from the database rather than
+  -- trusting any caller-supplied role parameter.
+  SELECT rm.role::text INTO v_actor_role
+  FROM public.restaurant_members rm
+  WHERE rm.restaurant_id = p_restaurant_id
+    AND rm.user_id = p_actor_user_id
+    AND rm.status = 'ACTIVE'
+  LIMIT 1;
+
+  IF v_actor_role IS NULL OR v_actor_role NOT IN ('OWNER', 'MANAGER') THEN
+    RAISE EXCEPTION 'RESTRO_ERR:403:Active OWNER or MANAGER membership is required to void order items.'
       USING ERRCODE = 'P0001';
   END IF;
 
@@ -95,7 +125,7 @@ BEGIN
   END IF;
 
   -- Lock parent order first to serialize ALL concurrent void requests on this order,
-  -- regardless of idempotency key.
+  -- regardless of item or idempotency key.
   SELECT * INTO v_order
   FROM public.orders
   WHERE id = p_order_id AND restaurant_id = p_restaurant_id
@@ -140,10 +170,16 @@ BEGIN
       'duplicate', true,
       'voidId', v_existing.id,
       'orderItemId', v_item.id,
+      'actorRole', v_existing.voided_by_role,
       'quantityVoided', 0,
       'nextVoidedQuantity', v_item.voided_quantity,
       'nextItemStatus', v_item.void_status,
       'inventoryRestored', v_existing.inventory_restored,
+      'subtotalPaise', v_order.subtotal_paise,
+      'discountAmountPaise', v_order.discount_amount_paise,
+      'taxAmountPaise', v_order.tax_amount_paise,
+      'serviceChargePaise', v_order.service_charge_paise,
+      'totalAmountPaise', v_order.total_amount_paise,
       'parentOrderStatus', v_order.status,
       'parentOrderStatusTransitioned', false
     );
@@ -229,7 +265,7 @@ BEGIN
     voided_by, voided_by_role, manager_override, idempotency_key, inventory_restored
   ) VALUES (
     p_restaurant_id, v_order.id, v_item.id, p_quantity_voided, trim(p_reason),
-    p_actor_user_id, p_actor_role, COALESCE(p_manager_override, false), p_idempotency_key,
+    p_actor_user_id, v_actor_role, COALESCE(p_manager_override, false), p_idempotency_key,
     (v_restored_count > 0)
   )
   RETURNING id INTO v_inserted_void_id;
@@ -239,6 +275,53 @@ BEGIN
       void_status = v_next_status
   WHERE id = v_item.id
     AND restaurant_id = p_restaurant_id;
+
+  -- Lock all items on this order and recalculate pricing transactionally from the latest
+  -- committed/in-transaction item state so concurrent voids on different items never
+  -- overwrite each other with stale totals.
+  PERFORM 1
+  FROM public.order_items oi
+  WHERE oi.order_id = v_order.id
+    AND oi.restaurant_id = p_restaurant_id
+  FOR UPDATE;
+
+  SELECT COALESCE(SUM(
+    GREATEST(
+      0,
+      oi.unit_price_snapshot_paise + COALESCE((
+        SELECT SUM((c->>'priceDeltaPaise')::bigint)
+        FROM jsonb_array_elements(COALESCE(oi.customization_snapshot, '[]'::jsonb)) AS c
+      ), 0)
+    ) * GREATEST(0, oi.quantity - COALESCE(oi.voided_quantity, 0))
+  ), 0)::integer
+  INTO v_subtotal_paise
+  FROM public.order_items oi
+  WHERE oi.order_id = v_order.id
+    AND oi.restaurant_id = p_restaurant_id;
+
+  SELECT r.tax_config INTO v_tax_config
+  FROM public.restaurants r
+  WHERE r.id = p_restaurant_id;
+
+  v_tax_rate := GREATEST(0, COALESCE((v_tax_config->>'taxRatePercent')::numeric, 0));
+  v_service_rate := GREATEST(0, COALESCE((v_tax_config->>'serviceChargePercent')::numeric, 0));
+  v_prices_include_tax := COALESCE((v_tax_config->>'pricesIncludeTax')::boolean, false);
+
+  v_discount_amount_paise := GREATEST(0, LEAST(v_subtotal_paise, COALESCE(v_order.discount_amount_paise, 0)));
+  v_taxable_base := GREATEST(0, v_subtotal_paise - v_discount_amount_paise);
+
+  IF v_prices_include_tax THEN
+    v_tax_amount_paise := CASE
+      WHEN v_tax_rate > 0 THEN ROUND((v_taxable_base::numeric * v_tax_rate) / (100 + v_tax_rate))::integer
+      ELSE 0
+    END;
+    v_service_charge_paise := ROUND((v_taxable_base::numeric * v_service_rate) / 100)::integer;
+    v_total_amount_paise := v_taxable_base + v_service_charge_paise;
+  ELSE
+    v_tax_amount_paise := ROUND((v_taxable_base::numeric * v_tax_rate) / 100)::integer;
+    v_service_charge_paise := ROUND((v_taxable_base::numeric * v_service_rate) / 100)::integer;
+    v_total_amount_paise := v_taxable_base + v_tax_amount_paise + v_service_charge_paise;
+  END IF;
 
   -- Check if every line item on the order is now completely voided.
   SELECT NOT EXISTS (
@@ -272,11 +355,11 @@ BEGIN
 
   UPDATE public.orders
   SET status = v_parent_status::order_status,
-      subtotal_paise = p_subtotal_paise,
-      tax_amount_paise = p_tax_amount_paise,
-      service_charge_paise = p_service_charge_paise,
-      discount_amount_paise = p_discount_amount_paise,
-      total_amount_paise = p_total_amount_paise,
+      subtotal_paise = v_subtotal_paise,
+      tax_amount_paise = v_tax_amount_paise,
+      service_charge_paise = v_service_charge_paise,
+      discount_amount_paise = v_discount_amount_paise,
+      total_amount_paise = v_total_amount_paise,
       updated_at = NOW()
   WHERE id = v_order.id
     AND restaurant_id = p_restaurant_id;
@@ -285,14 +368,27 @@ BEGIN
     'duplicate', false,
     'voidId', v_inserted_void_id,
     'orderItemId', v_item.id,
+    'actorRole', v_actor_role,
     'quantityVoided', p_quantity_voided,
     'nextVoidedQuantity', v_next_voided,
     'nextItemStatus', v_next_status,
     'allItemsVoided', v_all_voided,
     'inventoryRestored', (v_restored_count > 0),
     'restoredIngredientCount', v_restored_count,
+    'subtotalPaise', v_subtotal_paise,
+    'discountAmountPaise', v_discount_amount_paise,
+    'taxAmountPaise', v_tax_amount_paise,
+    'serviceChargePaise', v_service_charge_paise,
+    'totalAmountPaise', v_total_amount_paise,
     'parentOrderStatus', v_parent_status,
     'parentOrderStatusTransitioned', v_parent_transitioned
   );
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.rpc_void_order_item(
+  uuid, uuid, uuid, uuid, integer, text, text, boolean
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_void_order_item(
+  uuid, uuid, uuid, uuid, integer, text, text, boolean
+) TO service_role;
