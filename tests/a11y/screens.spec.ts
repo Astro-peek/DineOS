@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import type { CustomerContextPayload } from '@/components/customer/CustomerShell';
-import { api, NOW } from './data';
+import { api, NOW, stocktake } from './data';
 import { exceptions } from './exceptions';
 import { screenFailures, SCREENS } from './policy';
 
@@ -187,6 +187,21 @@ test.describe('admin', () => {
     await page.goto('/admin/menu');
     await expect(page.getByText('Test Biryani')).toBeVisible();
     await check(page, 'admin-menu');
+  });
+
+  test('stocktake counting and posting', async ({ page }) => {
+    await page.goto('/admin/inventory/stocktakes');
+    await page.getByRole('button', { name: 'Continue stocktake' }).click();
+    await expect(page.getByLabel('Counted Basmati rice (kg)')).toBeVisible();
+    await check(page, 'admin-stocktake');
+
+    await page.route('**/api/admin/inventory/stocktakes/stocktake-1', (route) =>
+      route.fulfill({ json: { stocktake: { ...stocktake, status: 'SUBMITTED', submittedAt: NOW } } })
+    );
+    await page.getByRole('button', { name: 'Submit for review' }).click();
+    await page.getByRole('button', { name: 'Post to stock' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await check(page, 'admin-stocktake-post');
   });
 });
 
