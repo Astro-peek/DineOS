@@ -119,11 +119,11 @@ describe('customer feedback page', () => {
       .fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ orders: [newest], nextCursor: 'cursor-1', hasMore: true }),
+        json: async () => ({ orders: [newest, added], nextCursor: 'cursor-1', hasMore: true }),
       })
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ orders: [newest, older], nextCursor: null, hasMore: false }),
+        json: async () => ({ orders: [added, older], nextCursor: null, hasMore: false }),
       });
 
     vi.stubGlobal('fetch', fetchMock);
@@ -135,6 +135,8 @@ describe('customer feedback page', () => {
     );
 
     await screen.findByLabelText('Select served order');
+    // Select a non-default order ('c') and enter unsaved feedback
+    fireEvent.change(select(), { target: { value: 'c' } });
     fireEvent.change(reviewBox(), { target: { value: 'Unsaved draft' } });
 
     const loadMoreBtn = await screen.findByRole('button', { name: /load older orders/i });
@@ -142,8 +144,8 @@ describe('customer feedback page', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls[1][0]).toContain('cursor=cursor-1');
-    await waitFor(() => expect(select().options).toHaveLength(2));
-    expect(select().value).toBe('a');
+    await waitFor(() => expect(select().options).toHaveLength(3));
+    expect(select().value).toBe('c');
     expect(reviewBox().value).toBe('Unsaved draft');
   });
 });
