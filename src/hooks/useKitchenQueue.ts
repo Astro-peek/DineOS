@@ -21,9 +21,11 @@ interface KitchenResponse {
 }
 
 interface KitchenPage extends KitchenResponse {
-  /** Connection epoch and time at which this page was requested. */
+  /** Connection epoch and time at which this page was requested. Decides freshness. */
   epoch: number;
   requestedAt: number;
+  /** When the answer arrived. Shown to staff as the last update. */
+  receivedAt: number;
 }
 
 class KitchenLoadError extends Error {
@@ -100,7 +102,7 @@ export function useKitchenQueue({
           );
           if (!res.ok || !res.body) throw new KitchenLoadError(res.status);
           const page = res.body as KitchenResponse;
-          if (page.tickets.length || !page.nextCursor) return { ...page, ...requested };
+          if (page.tickets.length || !page.nextCursor) return { ...page, ...requested, receivedAt: Date.now() };
           cursor = page.nextCursor;
         }
       },
@@ -216,7 +218,7 @@ export function useKitchenQueue({
     refresh,
     resync,
     isCurrent,
-    lastUpdatedAt: data?.pages[0]?.requestedAt ?? null,
+    lastUpdatedAt: data?.pages[0]?.receivedAt ?? null,
     signInRequired: error instanceof KitchenLoadError && (error.status === 401 || error.status === 403),
     connectionMode,
     connectionStatus: kdsConnectionStatus({

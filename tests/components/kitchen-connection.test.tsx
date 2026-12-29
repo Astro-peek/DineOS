@@ -150,6 +150,14 @@ describe('kitchen board connection', () => {
     expect(status()).toContain('Offline');
   });
 
+  it('shows when the answer arrived, not when it was requested', async () => {
+    act(() => void mocks.realtime!.onChange());
+    await advance(8000);
+    await reads()[1].answer(json(queue()));
+    const shown = screen.getByText(/^Last updated:/).textContent;
+    expect(shown).toContain(':08');
+  });
+
   it('gives up on a refresh that never answers', async () => {
     act(() => void mocks.realtime!.onChange());
     await advance(10_001);
