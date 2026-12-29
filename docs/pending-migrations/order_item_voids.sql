@@ -60,12 +60,22 @@ DECLARE
   v_tax_rate numeric := 0;
   v_service_rate numeric := 0;
   v_prices_include_tax boolean := false;
+  v_applies_after_discount boolean := true;
   v_subtotal_paise integer := 0;
+  v_eligible_subtotal_paise integer := 0;
   v_discount_amount_paise integer := 0;
-  v_taxable_base integer := 0;
+  v_discounted_base integer := 0;
+  v_service_base integer := 0;
   v_tax_amount_paise integer := 0;
   v_service_charge_paise integer := 0;
   v_total_amount_paise integer := 0;
+  v_eval_time timestamptz;
+  v_selected_rule jsonb;
+  v_has_discount_rules boolean := false;
+  v_rule_type text;
+  v_rule_value numeric;
+  v_rule_has_scope boolean := false;
+  v_raw_discount integer := 0;
   v_prev_voided integer;
   v_next_voided integer;
   v_next_status text;
@@ -148,17 +158,9 @@ BEGIN
       USING ERRCODE = 'P0001';
   END IF;
 
-  IF v_order.status IN ('COMPLETED', 'CANCELLED') THEN
-    RAISE EXCEPTION 'RESTRO_ERR:409:Cannot void items on a % order.', v_order.status
-      USING ERRCODE = 'P0001';
-  END IF;
-
-  IF v_order.status IN ('PREPARING', 'READY', 'SERVED') AND NOT COALESCE(p_manager_override, false) THEN
-    RAISE EXCEPTION 'RESTRO_ERR:403:Order is already %. An elevated manager override is required to void an item after preparation has started.', v_order.status
-      USING ERRCODE = 'P0001';
-  END IF;
-
-  -- Idempotent replay check inside the lock: zero duplicate audit row or stock restoration.
+  -- Idempotent replay check MUST run before terminal-order rejection so retrying a void
+  -- that transitioned the parent order to CANCELLED returns the completed result (200)
+  -- instead of failing with 409.
   SELECT * INTO v_existing
   FROM public.order_item_voids
   WHERE order_item_id = v_item.id
@@ -183,6 +185,16 @@ BEGIN
       'parentOrderStatus', v_order.status,
       'parentOrderStatusTransitioned', false
     );
+  END IF;
+
+  IF v_order.status IN ('COMPLETED', 'CANCELLED') THEN
+    RAISE EXCEPTION 'RESTRO_ERR:409:Cannot void items on a % order.', v_order.status
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  IF v_order.status IN ('PREPARING', 'READY', 'SERVED') AND NOT COALESCE(p_manager_override, false) THEN
+    RAISE EXCEPTION 'RESTRO_ERR:403:Order is already %. An elevated manager override is required to void an item after preparation has started.', v_order.status
+      USING ERRCODE = 'P0001';
   END IF;
 
   v_prev_voided := COALESCE(v_item.voided_quantity, 0);
@@ -306,21 +318,126 @@ BEGIN
   v_tax_rate := GREATEST(0, COALESCE((v_tax_config->>'taxRatePercent')::numeric, 0));
   v_service_rate := GREATEST(0, COALESCE((v_tax_config->>'serviceChargePercent')::numeric, 0));
   v_prices_include_tax := COALESCE((v_tax_config->>'pricesIncludeTax')::boolean, false);
+  v_applies_after_discount := COALESCE((v_tax_config->>'serviceChargeApplyAfterDiscount')::boolean, true);
+  v_eval_time := COALESCE(v_order.created_at, NOW());
 
-  v_discount_amount_paise := GREATEST(0, LEAST(v_subtotal_paise, COALESCE(v_order.discount_amount_paise, 0)));
-  v_taxable_base := GREATEST(0, v_subtotal_paise - v_discount_amount_paise);
+  -- Reproduce calculateConfigurableOrderPricing() rule evaluation against remaining active
+  -- lines without modifying the immutable orders.pricing_snapshot column (migration 00016).
+  v_has_discount_rules := (
+    jsonb_typeof(v_tax_config->'discountRules') = 'array'
+    AND jsonb_array_length(v_tax_config->'discountRules') > 0
+  );
+
+  IF v_has_discount_rules THEN
+    SELECT rule INTO v_selected_rule
+    FROM jsonb_array_elements(v_tax_config->'discountRules') AS rule
+    WHERE COALESCE((rule->>'enabled')::boolean, false) = true
+      AND char_length(trim(COALESCE(rule->>'id', ''))) > 0
+      AND char_length(trim(COALESCE(rule->>'label', ''))) > 0
+      AND (rule->>'value') IS NOT NULL
+      AND (rule->>'value')::numeric > 0
+      AND (
+        (rule->>'type' = 'PERCENTAGE' AND (rule->>'value')::numeric <= 100)
+        OR (rule->>'type' = 'FIXED' AND trunc((rule->>'value')::numeric) = (rule->>'value')::numeric)
+      )
+      AND (
+        (rule->>'minimumSubtotalPaise') IS NULL
+        OR v_subtotal_paise >= (rule->>'minimumSubtotalPaise')::integer
+      )
+      AND (
+        NULLIF(trim(COALESCE(rule->>'startsAt', '')), '') IS NULL
+        OR v_eval_time >= (rule->>'startsAt')::timestamptz
+      )
+      AND (
+        NULLIF(trim(COALESCE(rule->>'endsAt', '')), '') IS NULL
+        OR v_eval_time <= (rule->>'endsAt')::timestamptz
+      )
+      AND (
+        NOT COALESCE((rule->>'requiresCustomer')::boolean, false)
+        OR v_order.customer_id IS NOT NULL
+      )
+      AND (
+        (
+          (jsonb_typeof(rule->'menuItemIds') IS DISTINCT FROM 'array' OR jsonb_array_length(rule->'menuItemIds') = 0)
+          AND (jsonb_typeof(rule->'categoryIds') IS DISTINCT FROM 'array' OR jsonb_array_length(rule->'categoryIds') = 0)
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM public.order_items oi
+          LEFT JOIN public.menu_items mi
+            ON mi.id = oi.menu_item_id AND mi.restaurant_id = p_restaurant_id
+          WHERE oi.order_id = v_order.id
+            AND oi.restaurant_id = p_restaurant_id
+            AND (oi.quantity - COALESCE(oi.voided_quantity, 0)) > 0
+            AND (
+              (oi.menu_item_id IS NOT NULL AND jsonb_typeof(rule->'menuItemIds') = 'array' AND (rule->'menuItemIds') ? oi.menu_item_id::text)
+              OR (mi.category_id IS NOT NULL AND jsonb_typeof(rule->'categoryIds') = 'array' AND (rule->'categoryIds') ? mi.category_id::text)
+            )
+        )
+      )
+    ORDER BY COALESCE((rule->>'priority')::numeric, 0) DESC, (rule->>'id') ASC
+    LIMIT 1;
+
+    IF v_selected_rule IS NOT NULL THEN
+      v_rule_type := v_selected_rule->>'type';
+      v_rule_value := (v_selected_rule->>'value')::numeric;
+      v_rule_has_scope := (
+        (jsonb_typeof(v_selected_rule->'menuItemIds') = 'array' AND jsonb_array_length(v_selected_rule->'menuItemIds') > 0)
+        OR (jsonb_typeof(v_selected_rule->'categoryIds') = 'array' AND jsonb_array_length(v_selected_rule->'categoryIds') > 0)
+      );
+
+      IF v_rule_has_scope THEN
+        SELECT COALESCE(SUM(
+          GREATEST(
+            0,
+            oi.unit_price_snapshot_paise + COALESCE((
+              SELECT SUM((c->>'priceDeltaPaise')::bigint)
+              FROM jsonb_array_elements(COALESCE(oi.customization_snapshot, '[]'::jsonb)) AS c
+            ), 0)
+          ) * GREATEST(0, oi.quantity - COALESCE(oi.voided_quantity, 0))
+        ), 0)::integer
+        INTO v_eligible_subtotal_paise
+        FROM public.order_items oi
+        LEFT JOIN public.menu_items mi
+          ON mi.id = oi.menu_item_id AND mi.restaurant_id = p_restaurant_id
+        WHERE oi.order_id = v_order.id
+          AND oi.restaurant_id = p_restaurant_id
+          AND (oi.quantity - COALESCE(oi.voided_quantity, 0)) > 0
+          AND (
+            (oi.menu_item_id IS NOT NULL AND jsonb_typeof(v_selected_rule->'menuItemIds') = 'array' AND (v_selected_rule->'menuItemIds') ? oi.menu_item_id::text)
+            OR (mi.category_id IS NOT NULL AND jsonb_typeof(v_selected_rule->'categoryIds') = 'array' AND (v_selected_rule->'categoryIds') ? mi.category_id::text)
+          );
+      ELSE
+        v_eligible_subtotal_paise := v_subtotal_paise;
+      END IF;
+
+      IF v_rule_type = 'PERCENTAGE' THEN
+        v_raw_discount := ROUND((v_eligible_subtotal_paise::numeric * v_rule_value) / 100)::integer;
+      ELSE
+        v_raw_discount := v_rule_value::integer;
+      END IF;
+
+      v_discount_amount_paise := LEAST(v_eligible_subtotal_paise, GREATEST(0, v_raw_discount));
+    ELSE
+      v_discount_amount_paise := 0;
+    END IF;
+  ELSE
+    v_discount_amount_paise := GREATEST(0, LEAST(v_subtotal_paise, COALESCE(v_order.discount_amount_paise, 0)));
+  END IF;
+
+  v_discounted_base := GREATEST(0, v_subtotal_paise - v_discount_amount_paise);
+  v_service_base := CASE WHEN v_applies_after_discount THEN v_discounted_base ELSE v_subtotal_paise END;
+  v_service_charge_paise := ROUND((v_service_base::numeric * v_service_rate) / 100)::integer;
 
   IF v_prices_include_tax THEN
     v_tax_amount_paise := CASE
-      WHEN v_tax_rate > 0 THEN ROUND((v_taxable_base::numeric * v_tax_rate) / (100 + v_tax_rate))::integer
+      WHEN v_tax_rate > 0 THEN ROUND((v_discounted_base::numeric * v_tax_rate) / (100 + v_tax_rate))::integer
       ELSE 0
     END;
-    v_service_charge_paise := ROUND((v_taxable_base::numeric * v_service_rate) / 100)::integer;
-    v_total_amount_paise := v_taxable_base + v_service_charge_paise;
+    v_total_amount_paise := v_discounted_base + v_service_charge_paise;
   ELSE
-    v_tax_amount_paise := ROUND((v_taxable_base::numeric * v_tax_rate) / 100)::integer;
-    v_service_charge_paise := ROUND((v_taxable_base::numeric * v_service_rate) / 100)::integer;
-    v_total_amount_paise := v_taxable_base + v_tax_amount_paise + v_service_charge_paise;
+    v_tax_amount_paise := ROUND((v_discounted_base::numeric * v_tax_rate) / 100)::integer;
+    v_total_amount_paise := v_discounted_base + v_tax_amount_paise + v_service_charge_paise;
   END IF;
 
   -- Check if every line item on the order is now completely voided.

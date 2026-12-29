@@ -280,12 +280,15 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
     throw new ItemVoidError('Order item does not belong to this order and restaurant.', 404);
   }
 
-  const auth = authorizeOrderItemVoid(actorRole, order.status, request.managerOverride);
-  if (!auth.allowed) {
-    throw new ItemVoidError(auth.reason ?? 'Void not permitted.', auth.code === 'TERMINAL_ORDER' ? 409 : 403);
+  // Always enforce ORDERS_CANCEL RBAC before checking idempotency keys.
+  const rolePerms = ROLE_DEFAULT_PERMISSIONS[actorRole] ?? [];
+  if (!rolePerms.includes(PERMISSIONS.ORDERS_CANCEL)) {
+    throw new ItemVoidError(`Role ${actorRole} is not permitted to void order items.`, 403);
   }
 
-  // Idempotent retry: return existing void record with ZERO duplicate stock restoration.
+  // Idempotent retry runs BEFORE terminal-order/override rejection so retrying a void that
+  // transitioned the parent order to CANCELLED returns 200 (duplicate: true) with ZERO
+  // duplicate stock restoration.
   const existing = existingVoids.find(
     (v) => v.order_item_id === targetItem.id && v.idempotency_key === request.idempotencyKey
   );
@@ -330,6 +333,11 @@ export function planOrderItemVoid(input: PlanOrderItemVoidInput): ComputedItemVo
       }),
       inventoryRestorations: [],
     };
+  }
+
+  const auth = authorizeOrderItemVoid(actorRole, order.status, request.managerOverride);
+  if (!auth.allowed) {
+    throw new ItemVoidError(auth.reason ?? 'Void not permitted.', auth.code === 'TERMINAL_ORDER' ? 409 : 403);
   }
 
   const previouslyVoided = sumVoidedForItem(targetItem, existingVoids);

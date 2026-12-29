@@ -22,16 +22,31 @@ vi.mock('@/lib/db', async () => {
 
 import { AuthError } from '@/lib/auth/session';
 import { POST } from '@/app/api/admin/orders/[orderId]/items/[itemId]/void/route';
-import { calculateOrderPricing } from '@/services/orders/logic';
-import type { DbOrderItemRow, DbOrderItemVoidRow, DbOrderRow } from '@/types/database';
+import { calculateConfigurableOrderPricing } from '@/services/orders/pricing-rules';
+import type {
+  DbOrderItemRow,
+  DbOrderItemVoidRow,
+  DbOrderRow,
+  TaxConfig,
+} from '@/types/database';
 
 function createLockedDbHarness(options?: {
   failRpc?: boolean;
   initialOrderStatus?: DbOrderRow['status'];
   includeSecondItem?: boolean;
   memberRoles?: Record<string, string>;
+  taxConfig?: TaxConfig;
+  customerId?: string | null;
 }) {
-  const taxConfig = { taxRatePercent: 5, serviceChargePercent: 0, pricesIncludeTax: false };
+  const taxConfig: TaxConfig = options?.taxConfig ?? {
+    taxRatePercent: 5,
+    serviceChargePercent: 0,
+    pricesIncludeTax: false,
+  };
+  const categoryByMenuItem: Record<string, string> = {
+    'dish-1': 'cat-pizza',
+    'dish-2': 'cat-sides',
+  };
   const items: DbOrderItemRow[] = [
     {
       id: 'item-1',
@@ -75,22 +90,25 @@ function createLockedDbHarness(options?: {
     });
   }
 
-  const initialPricing = calculateOrderPricing(
-    items.map((it) => ({
+  const initialPricing = calculateConfigurableOrderPricing({
+    lines: items.map((it) => ({
       quantity: it.quantity,
       basePricePaise: it.unit_price_snapshot_paise,
       customizations: it.customization_snapshot,
+      menuItemId: it.menu_item_id ?? undefined,
+      categoryId: it.menu_item_id ? categoryByMenuItem[it.menu_item_id] ?? null : null,
     })),
     taxConfig,
-    0
-  );
+    customerId: options?.customerId !== undefined ? options.customerId : 'cust-1',
+    now: new Date('2026-12-28T10:00:00Z'),
+  });
 
   const order: DbOrderRow = {
     id: 'ord-1',
     restaurant_id: 'rest-1',
     table_id: 'tbl-1',
     table_session_id: 'sess-1',
-    customer_id: 'cust-1',
+    customer_id: options?.customerId !== undefined ? options.customerId : 'cust-1',
     guest_session_id: null,
     order_number: 101,
     status: options?.initialOrderStatus ?? 'ACCEPTED',
@@ -219,6 +237,8 @@ function createLockedDbHarness(options?: {
 
         const qty = Number(args.p_quantity_voided);
         const key = String(args.p_idempotency_key);
+        // Idempotency replay check runs BEFORE terminal-order rejection so retrying a void
+        // that cancelled the parent order still returns 200 (duplicate: true).
         const existing = voids.find(
           (v) => v.order_item_id === targetItem.id && v.idempotency_key === key
         );
@@ -243,6 +263,16 @@ function createLockedDbHarness(options?: {
               parentOrderStatusTransitioned: false,
             },
             error: null,
+          };
+        }
+
+        if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+          return {
+            data: null,
+            error: {
+              message: `RESTRO_ERR:409:Cannot void items on a ${order.status} order.`,
+              code: 'P0001',
+            },
           };
         }
 
@@ -284,16 +314,19 @@ function createLockedDbHarness(options?: {
         };
         voids.push(voidRow);
 
-        // Recalculate totals transactionally inside the lock from ALL live locked order_items.
-        const nextPricing = calculateOrderPricing(
-          items.map((it) => ({
+        // Recalculate totals transactionally inside the lock using configurable pricing parity.
+        const nextPricing = calculateConfigurableOrderPricing({
+          lines: items.map((it) => ({
             quantity: Math.max(0, it.quantity - (it.voided_quantity ?? 0)),
             basePricePaise: it.unit_price_snapshot_paise,
             customizations: it.customization_snapshot,
+            menuItemId: it.menu_item_id ?? undefined,
+            categoryId: it.menu_item_id ? categoryByMenuItem[it.menu_item_id] ?? null : null,
           })),
           taxConfig,
-          order.discount_amount_paise
-        );
+          customerId: order.customer_id,
+          now: new Date(order.created_at),
+        });
 
         const allVoided = items.every((it) => (it.voided_quantity ?? 0) >= it.quantity);
         let transitioned = false;
@@ -533,5 +566,107 @@ describe('POST /api/admin/orders/[orderId]/items/[itemId]/void (#119)', () => {
     expect(res.status).toBe(403);
     expect(harness.voids).toHaveLength(0);
     expect(harness.inventory.get('ing-cheese')).toBe(10);
+  });
+
+  it('allows idempotent retry after the final void cancels the parent order', async () => {
+    const harness = createLockedDbHarness();
+    mocks.requireRestaurantAccess.mockResolvedValue({
+      userId: 'mgr-1',
+      restaurantId: 'rest-1',
+      role: 'MANAGER',
+    });
+    mocks.requireSupabaseDb.mockReturnValue(harness.db);
+
+    const makeReq = (key: string) =>
+      POST(
+        new Request('http://localhost/api/admin/orders/ord-1/items/item-1/void', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quantity: 2,
+            reason: 'Guest cancelled entire order',
+            idempotencyKey: key,
+          }),
+        }),
+        { params: Promise.resolve({ orderId: 'ord-1', itemId: 'item-1' }) }
+      );
+
+    const first = await makeReq('cancel-retry-key-001');
+    expect(first.status).toBe(200);
+    expect(harness.order.status).toBe('CANCELLED');
+    expect(harness.voids).toHaveLength(1);
+    expect(harness.inventory.get('ing-cheese')).toBe(10.5);
+
+    // Retry with the exact same idempotency key AFTER parent order is CANCELLED.
+    const retry = await makeReq('cancel-retry-key-001');
+    expect(retry.status).toBe(200);
+    const retryBody = await retry.json();
+    expect(retryBody.duplicate).toBe(true);
+    expect(harness.voids).toHaveLength(1);
+    expect(harness.inventory.get('ing-cheese')).toBe(10.5);
+  });
+
+  it('preserves configurable discount rules and serviceChargeApplyAfterDiscount parity on void', async () => {
+    const harness = createLockedDbHarness({
+      includeSecondItem: true,
+      taxConfig: {
+        taxRatePercent: 5,
+        serviceChargePercent: 10,
+        pricesIncludeTax: false,
+        serviceChargeApplyAfterDiscount: false,
+        discountRules: [
+          {
+            id: 'rule-pizza-10',
+            label: '10% off pizza orders >= 40000',
+            enabled: true,
+            type: 'PERCENTAGE',
+            value: 10,
+            priority: 10,
+            minimumSubtotalPaise: 40000,
+            menuItemIds: ['dish-1'],
+            requiresCustomer: true,
+          },
+        ],
+      },
+    });
+    mocks.requireRestaurantAccess.mockResolvedValue({
+      userId: 'mgr-1',
+      restaurantId: 'rest-1',
+      role: 'MANAGER',
+    });
+    mocks.requireSupabaseDb.mockReturnValue(harness.db);
+
+    // Initially: 2 pizzas (50000) + 2 garlic bread (20000) = 70000 subtotal >= 40000 -> 5000 discount on pizza.
+    expect(harness.order.discount_amount_paise).toBe(5000);
+
+    // Void 1 pizza -> remaining subtotal = 25000 + 20000 = 45000 >= 40000 -> 10% off eligible pizza (2500).
+    // serviceChargeApplyAfterDiscount=false -> 10% of 45000 = 4500; tax = 5% of (45000 - 2500) = 2125.
+    const res = await POST(
+      new Request('http://localhost/api/admin/orders/ord-1/items/item-1/void', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quantity: 1,
+          reason: 'Adjusted pizza count',
+          idempotencyKey: 'cfg-pricing-key-001',
+        }),
+      }),
+      { params: Promise.resolve({ orderId: 'ord-1', itemId: 'item-1' }) }
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.voided.pricing).toEqual({
+      subtotalPaise: 45000,
+      discountAmountPaise: 2500,
+      taxAmountPaise: 2125,
+      serviceChargePaise: 4500,
+      totalAmountPaise: 49125,
+    });
+    expect(harness.order.subtotal_paise).toBe(45000);
+    expect(harness.order.discount_amount_paise).toBe(2500);
+    expect(harness.order.tax_amount_paise).toBe(2125);
+    expect(harness.order.service_charge_paise).toBe(4500);
+    expect(harness.order.total_amount_paise).toBe(49125);
   });
 });
