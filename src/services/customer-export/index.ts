@@ -355,10 +355,12 @@ export async function exportCustomerData(
         .from('payments')
         .select('id,restaurant_id,order_id,amount_paise,method,status,created_at')
         .in('order_id', batchIds),
+      // batchIds are strictly scoped to orders owned by user.id; omitting a
+      // customer_id eq filter lets receipts with customer_id === null through
+      // so buildCustomerExportPayload can apply the null-or-owner check.
       db
         .from('receipts')
         .select('id,restaurant_id,order_id,customer_id,receipt_number,document_type,generated_at')
-        .eq('customer_id', user.id)
         .in('order_id', batchIds),
     ]);
 

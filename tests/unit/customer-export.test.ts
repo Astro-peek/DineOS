@@ -338,4 +338,71 @@ describe('buildCustomerExportPayload (#117)', () => {
       feedbackTruncated: true,
     });
   });
+
+  it('includes receipts with customer_id === null belonging to owned orders while excluding other customers', async () => {
+    const ownedOrder = order({ id: 'ord-null-rcpt', customer_id: 'cust-1', order_number: 7 });
+    const receiptFilters: string[] = [];
+
+    dbMocks.from.mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {
+        select: () => chain,
+        eq: (col: string) => {
+          if (table === 'receipts') receiptFilters.push(`eq:${col}`);
+          return chain;
+        },
+        in: () => {
+          if (table === 'receipts') {
+            const nullOwnerReceipt: DbReceiptRow = {
+              id: 'rcpt-null',
+              restaurant_id: 'rest-1',
+              order_id: 'ord-null-rcpt',
+              customer_id: null,
+              receipt_number: 'RCPT-NULL-001',
+              document_type: 'PAYMENT_RECEIPT',
+              snapshot_data: {} as DbReceiptRow['snapshot_data'],
+              storage_path: '/internal/null.pdf',
+              generated_at: '2026-12-20T10:06:00Z',
+            };
+            const otherOwnerReceipt: DbReceiptRow = {
+              id: 'rcpt-other-cust',
+              restaurant_id: 'rest-1',
+              order_id: 'ord-null-rcpt',
+              customer_id: 'cust-2',
+              receipt_number: 'RCPT-OTHER-002',
+              document_type: 'PAYMENT_RECEIPT',
+              snapshot_data: {} as DbReceiptRow['snapshot_data'],
+              storage_path: '/internal/other.pdf',
+              generated_at: '2026-12-20T10:07:00Z',
+            };
+            return Promise.resolve({ data: [nullOwnerReceipt, otherOwnerReceipt], error: null });
+          }
+          if (table === 'restaurants') {
+            return Promise.resolve({
+              data: [{ id: 'rest-1', name: 'Spice Garden', slug: 'spice-garden', currency: 'INR' }],
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        order: () => chain,
+        range: () => {
+          if (table === 'orders') return Promise.resolve({ data: [ownedOrder], error: null });
+          return Promise.resolve({ data: [], error: null });
+        },
+      };
+      return chain;
+    });
+
+    const exported = await exportCustomerData({
+      id: 'cust-1',
+      email: 'c1@example.com',
+      fullName: 'Diner One',
+      phone: null,
+      emailConfirmedAt: null,
+    });
+
+    expect(receiptFilters).toEqual([]);
+    expect(exported.orders).toHaveLength(1);
+    expect(exported.orders[0].receipts.map((r) => r.receiptNumber)).toEqual(['RCPT-NULL-001']);
+  });
 });
