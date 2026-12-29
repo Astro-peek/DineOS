@@ -238,6 +238,32 @@ export const alertActionSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
+export const createSupportRequestSchema = z.object({
+  category: z.enum(['MISSING_ITEM', 'INCORRECT_ITEM', 'DELAY', 'PAYMENT', 'OTHER']),
+  description: z.string().trim().min(1, 'Describe the problem').max(500),
+  idempotencyKey: idempotencyKeySchema,
+});
+
+const supportRequestVersion = z.number().int().positive();
+export const supportRequestActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('ASSIGN'),
+    expectedVersion: supportRequestVersion,
+    assigneeUserId: z.string().uuid('Valid assignee user ID required'),
+  }),
+  z.object({
+    action: z.enum(['RESPOND', 'ADD_NOTE']),
+    expectedVersion: supportRequestVersion,
+    message: z.string().trim().min(1, 'Enter a message').max(1000),
+  }),
+  z.object({
+    action: z.literal('RESOLVE'),
+    expectedVersion: supportRequestVersion,
+    message: z.string().trim().max(1000).optional(),
+  }),
+  z.object({ action: z.literal('REOPEN'), expectedVersion: supportRequestVersion }),
+]);
+
 export const customerProfileUpdateSchema = z.object({
   fullName: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
   phone: z.string().trim().min(7).max(25).optional().or(z.literal('')),
@@ -447,6 +473,12 @@ export const staffAuditLogActions = [
   'STAFF_STATUS_INVITED',
   'STAFF_STATUS_REVOKED',
   'STAFF_STATUS_SUSPENDED',
+  'SUPPORT_REQUEST_ASSIGNED',
+  'SUPPORT_REQUEST_CREATED',
+  'SUPPORT_REQUEST_NOTE_ADDED',
+  'SUPPORT_REQUEST_REOPENED',
+  'SUPPORT_REQUEST_RESOLVED',
+  'SUPPORT_REQUEST_RESPONDED',
   'TABLE_CREATED',
   'TABLE_QR_REGENERATED',
   'TABLE_SESSION_CLOSED',

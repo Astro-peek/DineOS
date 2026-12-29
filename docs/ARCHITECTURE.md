@@ -91,7 +91,7 @@ hand-rolling checks in a handler.
 
 `alerts`, `analytics`, `audit`, `auth`, `feedback`, `games`, `inventory`, `menu`,
 `notifications`, `orders`, `payments`, `receipts`, `restaurants`, `staff`,
-`tables`.
+`support`, `tables`.
 
 The `audit` domain is the owner-facing read model over `staff_audit_logs`: it
 scopes every query to the active restaurant, filters/paginates server-side and
@@ -140,6 +140,8 @@ README for the exact setup steps):
 6. `00029_atomic_alert_assignment.sql` — adds `rpc_assign_alert()`, which
    updates `alerts.assigned_to` and inserts the `ALERT_ASSIGNED` audit record
    atomically under a row lock.
+7. `00030_order_support_requests.sql` — adds customer order issue reports and
+   their history. See [Order support requests](./ORDER_SUPPORT_REQUESTS.md).
 
 `supabase/seed.sql` (or `npm run db:seed`) loads the demo restaurant.
 

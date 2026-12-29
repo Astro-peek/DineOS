@@ -100,6 +100,14 @@ const alerts = [
 ];
 const table = { tableNumber: 'T2', section: 'Patio', capacity: 4, isActive: true, activeSession: null };
 
+const supportUpdates = [
+  { id: 'e1', kind: 'CREATED', message: null, createdAt: EARLIER },
+  { id: 'e2', kind: 'RESPONDED', message: 'Your naan is on the way.', createdAt: EARLIER },
+];
+const supportRequest = {
+  id: 'support-1', category: 'MISSING_ITEM', description: 'The naan is missing.', status: 'IN_PROGRESS', createdAt: EARLIER,
+};
+
 /** Responses for the API calls the screens make. Any call missing here fails the test. */
 export const api: Record<string, unknown> = {
   '/api/customer/context': context,
@@ -110,6 +118,41 @@ export const api: Record<string, unknown> = {
     canOrder: true,
     categories,
     items,
+  },
+  '/api/customer/orders/order-2': {
+    order: {
+      ...order(2, 'SERVED', 'SUCCESS'),
+      restaurantName: 'Test Restaurant',
+      subtotalPaise: 24900,
+      taxAmountPaise: 1245,
+      serviceChargePaise: 0,
+      discountAmountPaise: 0,
+      specialInstructions: null,
+      updatedAt: EARLIER,
+      items: [{
+        id: 'item-2', itemNameSnapshot: 'Test Biryani', quantity: 1, unitPriceSnapshotPaise: 24900,
+        customizationSnapshot: [], specialInstructions: null, totalPricePaise: 24900,
+      }],
+      history: [{ id: 'h1', previousStatus: 'READY', newStatus: 'SERVED', notes: null, changedAt: EARLIER }],
+    },
+  },
+  '/api/customer/orders/order-2/support-requests': {
+    requests: [{ ...supportRequest, updates: supportUpdates }],
+    reportableCategories: ['INCORRECT_ITEM', 'DELAY', 'PAYMENT', 'OTHER'],
+  },
+  '/api/staff/support-requests': {
+    requests: [{
+      ...supportRequest,
+      version: 2,
+      resolvedAt: null,
+      assignedTo: null,
+      assignedToName: null,
+      order: { orderNumber: 2, status: 'SERVED', paymentStatus: 'SUCCESS', tableNumber: 'T1' },
+      events: supportUpdates.map((e, i) => ({ ...e, isPublic: true, actorName: i ? 'Test Staff' : 'Customer' })),
+    }],
+    currentUserId: 'test-user',
+    canAssignOthers: true,
+    assignableStaff: [{ userId: 'test-user', fullName: 'Test Staff', role: 'WAITER' }],
   },
   '/api/kitchen/orders': {
     tickets: [ticket(1, 'PLACED', true), ticket(2, 'ACCEPTED'), ticket(3, 'PREPARING'), ticket(4, 'READY')],

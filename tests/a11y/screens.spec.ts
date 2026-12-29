@@ -108,6 +108,31 @@ test.describe('customer', () => {
   });
 });
 
+test.describe('order issues', () => {
+  test('customer report and form', async ({ page }) => {
+    await page.setViewportSize(MOBILE);
+    await page.goto('/customer/orders/order-2');
+    await expect(page.getByText('Your naan is on the way.')).toBeVisible();
+    await expect(page.getByLabel('Describe the problem')).toBeVisible();
+    await check(page, 'customer-order-support');
+  });
+
+  test('staff queue and resolved view', async ({ page }) => {
+    await signIn(page, 'WAITER');
+    await page.goto('/staff/support');
+    await expect(page.getByRole('heading', { name: 'Missing item · Order #2' })).toBeVisible();
+    await check(page, 'staff-support');
+
+    const data = api['/api/staff/support-requests'] as { requests: object[] };
+    await page.route('**/api/staff/support-requests?view=resolved', (route) =>
+      route.fulfill({ json: { ...data, requests: data.requests.map((r) => ({ ...r, status: 'RESOLVED' })) } })
+    );
+    await page.getByLabel('Show').selectOption('resolved');
+    await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
+    await check(page, 'staff-support-resolved');
+  });
+});
+
 test.describe('kitchen', () => {
   test('board with tickets', async ({ page }) => {
     await signIn(page, 'KITCHEN');

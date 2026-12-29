@@ -25,6 +25,7 @@ const STRING_KEYS = new Set([
   'menuItemId',
   'nextStatus',
   'relatedEntityId',
+  'category',
 ]);
 
 const NUMBER_KEYS = new Set([
