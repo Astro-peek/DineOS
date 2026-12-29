@@ -257,6 +257,12 @@ restaurant filter), debounces bursts, and keeps a polling fallback for when the 
 kitchen and floor views keep updating on flaky restaurant Wi-Fi. Reuse this hook instead
 of opening ad-hoc channels in components.
 
+The kitchen board adds a freshness check on top (`src/hooks/useKitchenQueue.ts`, rules in
+`src/components/kitchen/kds-connection.ts`). Its queue counts as current only after a refresh that
+was requested since the last interruption, and for at most 45 seconds. Otherwise the loaded tickets
+stay on screen marked as possibly out of date, status changes are paused, and refreshes retry with
+backoff up to every 30 seconds.
+
 ## Tests
 
 Tests use Vitest (`vitest.config.ts`) and live under `tests/`:
