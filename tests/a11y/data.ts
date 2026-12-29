@@ -108,6 +108,26 @@ const supportRequest = {
   id: 'support-1', category: 'MISSING_ITEM', description: 'The naan is missing.', status: 'IN_PROGRESS', createdAt: EARLIER,
 };
 
+const stocktakeSummary = {
+  id: 'stocktake-1', status: 'DRAFT', notes: 'Cold room only', createdAt: EARLIER, startedByName: 'Test Owner',
+};
+const stocktakeLine = {
+  id: 'line-1', ingredientId: 'rice', ingredientName: 'Basmati rice', unit: 'kg', snapshotQuantity: 10, expectedQuantity: 8,
+  countedQuantity: 5, varianceQuantity: -3, varianceCostPaise: -36000, isMaterial: true, movedSinceCount: -1,
+  note: 'Damp bag', countedByName: 'Test Owner', countedAt: EARLIER, version: 2,
+};
+export const stocktake = {
+  ...stocktakeSummary, version: 4, submittedAt: null, submittedByName: null, postedAt: null, postedByName: null,
+  cancelledAt: null, cancelledByName: null,
+  lines: [
+    stocktakeLine,
+    { ...stocktakeLine, id: 'line-2', ingredientName: 'Sunflower oil', unit: 'l', snapshotQuantity: 8, varianceQuantity: 0.5,
+      countedQuantity: 8.5, varianceCostPaise: 9000, isMaterial: false, movedSinceCount: 0, note: null },
+    { ...stocktakeLine, id: 'line-3', ingredientName: 'Paneer', expectedQuantity: 10, countedQuantity: null, varianceQuantity: null,
+      varianceCostPaise: null, isMaterial: false, movedSinceCount: null, note: null, countedByName: null, countedAt: null },
+  ],
+};
+
 /** Responses for the API calls the screens make. Any call missing here fails the test. */
 export const api: Record<string, unknown> = {
   '/api/customer/context': context,
@@ -140,6 +160,8 @@ export const api: Record<string, unknown> = {
     requests: [{ ...supportRequest, updates: supportUpdates }],
     reportableCategories: ['INCORRECT_ITEM', 'DELAY', 'PAYMENT', 'OTHER'],
   },
+  '/api/admin/inventory/stocktakes': { stocktakes: [stocktakeSummary] },
+  '/api/admin/inventory/stocktakes/stocktake-1': { stocktake },
   '/api/staff/support-requests': {
     requests: [{
       ...supportRequest,

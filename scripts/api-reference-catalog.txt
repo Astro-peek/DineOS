@@ -69,6 +69,10 @@ GET admin/inventory|List inventory workspace|—|inventory workspace|auto
 POST admin/inventory|Create ingredient|createIngredient|{ingredient} (201)|auto
 POST admin/inventory/[ingredientId]/adjust|Record stock movement|adjustStock|movement result|auto
 GET admin/inventory/export|Download inventory CSV|type=stock or movements; from,to optional|CSV attachment|auto
+GET admin/inventory/stocktakes|List recent stocktakes|—|{stocktakes}|auto
+POST admin/inventory/stocktakes|Start a stocktake|createStocktake|{id, replayed} (201, or 200 when replayed)|auto
+GET admin/inventory/stocktakes/[stocktakeId]|Get a stocktake with its lines|stocktakeId|{stocktake}|auto
+PATCH admin/inventory/stocktakes/[stocktakeId]|Save counts, submit, reopen, post or cancel|stocktakeAction|{stocktake}|auto
 POST admin/recipes|Create or update recipe|upsertRecipe|{recipe}|auto
 GET tables|List restaurant tables|—|tables, restaurantSlug|auto
 POST tables|Create table|createTable|{table} (201)|auto

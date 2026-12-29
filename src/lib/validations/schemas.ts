@@ -365,6 +365,47 @@ export const createIngredientSchema = z.object({
   lowStockThreshold: z.coerce.number().min(0).default(0),
 });
 
+const stockQuantity = z
+  .number()
+  .min(0, 'A count cannot be negative')
+  .max(999999999.999)
+  .refine((value) => Math.abs(value * 1000 - Math.round(value * 1000)) < 0.0001, 'Use at most three decimal places');
+
+export const createStocktakeSchema = z.object({
+  requestId: z.string().uuid(),
+  // Left out: count every active ingredient.
+  ingredientIds: z.array(z.string().uuid()).min(1, 'Choose at least one ingredient').max(5000).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+const stocktakeVersion = z.number().int().positive();
+export const stocktakeActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('SAVE_COUNTS'),
+    counts: z
+      .array(
+        z
+          .object({
+            lineId: z.string().uuid(),
+            expectedVersion: stocktakeVersion,
+            countedQuantity: stockQuantity.nullable().optional(),
+            note: z.string().trim().max(300).nullable().optional(),
+          })
+          .refine((c) => c.countedQuantity !== undefined || c.note !== undefined, 'Nothing to save')
+      )
+      .min(1, 'Nothing to save')
+      .max(5000)
+      .refine((counts) => new Set(counts.map((c) => c.lineId)).size === counts.length, 'Each ingredient can only be saved once'),
+  }),
+  z.object({ action: z.enum(['SUBMIT', 'REOPEN', 'CANCEL']), expectedVersion: stocktakeVersion }),
+  z.object({
+    action: z.literal('POST'),
+    expectedVersion: stocktakeVersion,
+    confirmMaterialVariances: z.boolean().default(false),
+  }),
+]);
+export type StocktakeAction = z.infer<typeof stocktakeActionSchema>;
+
 export const adjustStockSchema = z
   .object({
     movementType: z.enum(['RESTOCK', 'ADJUSTMENT', 'WASTAGE']),
