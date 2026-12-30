@@ -30,6 +30,7 @@ const STRING_KEYS = new Set([
   'promoCodeId',
   'discountRuleId',
   'previousStatus',
+  'previousState',
   'releaseReason',
 ]);
 
