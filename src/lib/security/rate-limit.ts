@@ -47,6 +47,7 @@ export const RATE_LIMIT_POLICIES = {
   customerRequest: { name: 'customer:request', limit: 12, windowSeconds: 300 },
   supportRequest: { name: 'customer:support-request', limit: 6, windowSeconds: 600 },
   placeOrder: { name: 'orders:place', limit: 20, windowSeconds: 300 },
+  promoValidate: { name: 'orders:promo-validate', limit: 20, windowSeconds: 300 },
   paymentCreateOrder: { name: 'payments:create-order', limit: 20, windowSeconds: 300 },
   paymentVerify: { name: 'payments:verify', limit: 30, windowSeconds: 300 },
   paymentWebhook: { name: 'payments:webhook', limit: 120, windowSeconds: 60 },

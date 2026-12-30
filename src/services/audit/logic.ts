@@ -26,6 +26,11 @@ const STRING_KEYS = new Set([
   'nextStatus',
   'relatedEntityId',
   'category',
+  'promoCode',
+  'promoCodeId',
+  'discountRuleId',
+  'previousStatus',
+  'releaseReason',
 ]);
 
 const NUMBER_KEYS = new Set([
@@ -39,6 +44,9 @@ const NUMBER_KEYS = new Set([
   'attempts',
   'pricePaise',
   'displayOrder',
+  'globalUsageLimit',
+  'perCustomerUsageLimit',
+  'minimumSubtotalPaise',
 ]);
 
 const BOOLEAN_KEYS = new Set(['isAvailable', 'isActive']);
