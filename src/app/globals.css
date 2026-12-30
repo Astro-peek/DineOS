@@ -655,3 +655,40 @@ body {
 @media (prefers-reduced-motion:reduce) {
   .module-card, .role-row, .module-marker { transition: none; }
 }
+
+
+/* Role list: restore a restrained, slow hover response and remove the stray divider below it. */
+.roles-section {
+  padding-bottom: 30px;
+}
+.role-row {
+  position: relative;
+  transition:
+    transform 620ms cubic-bezier(.22,.7,.2,1),
+    background-color 620ms cubic-bezier(.22,.7,.2,1);
+}
+.role-row:hover {
+  transform: translateX(3px);
+  padding: 0;
+  background: rgba(255,255,255,.34);
+}
+.role-icon {
+  transition:
+    transform 620ms cubic-bezier(.22,.7,.2,1),
+    background-color 620ms cubic-bezier(.22,.7,.2,1);
+}
+.role-row:hover .role-icon {
+  transform: scale(1.045);
+}
+.trust-section {
+  border-top: 0;
+  padding-top: 35px;
+}
+@media (max-width:760px) {
+  .roles-section { padding-bottom: 24px; }
+  .role-row:hover { transform: translateX(2px); }
+  .trust-section { padding-top: 26px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .role-row, .role-icon { transition: none; }
+}
