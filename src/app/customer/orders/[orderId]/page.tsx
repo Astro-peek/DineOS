@@ -29,6 +29,7 @@ interface OrderDetailPayload {
   serviceChargePaise: number;
   discountAmountPaise: number;
   totalAmountPaise: number;
+  pricingSnapshot?: { promo?: { code?: string } } | null;
   paymentStatus: string;
   preferredPaymentMethod: string | null;
   specialInstructions: string | null;
@@ -401,7 +402,16 @@ if (sequence === requestSequence.current) {
               <span>{t('common.subtotal')}</span>
               <span className="font-mono tabular-nums">{formatINR(order.subtotalPaise)}</span>
             </div>
-            {order.discountAmountPaise > 0 && <div className="flex justify-between text-emerald-700"><span>Discount</span><span className="font-mono tabular-nums">−{formatINR(order.discountAmountPaise)}</span></div>}
+            {order.discountAmountPaise > 0 && (
+              <div className="flex justify-between text-emerald-700">
+                <span>
+                  {typeof (order.pricingSnapshot as { promo?: { code?: unknown } } | undefined)?.promo?.code === 'string'
+                    ? `Discount (${(order.pricingSnapshot as { promo: { code: string } }).promo.code})`
+                    : 'Discount'}
+                </span>
+                <span className="font-mono tabular-nums">−{formatINR(order.discountAmountPaise)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>{t('common.tax')}</span>
               <span className="font-mono tabular-nums">{formatINR(order.taxAmountPaise)}</span>

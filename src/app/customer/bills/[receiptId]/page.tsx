@@ -34,6 +34,13 @@ interface ReceiptDetailPayload {
         taxRatePercent: number;
         serviceChargePaise: number;
         discountPaise: number;
+        promotion?: {
+          code: string;
+          label: string;
+          type: 'PERCENTAGE' | 'FIXED';
+          value: number;
+          amountPaise: number;
+        } | null;
         totalPaise: number;
         paidPaise: number;
         paymentMethod?: string | null;
@@ -167,6 +174,18 @@ export default function CustomerReceiptDetailPage() {
             <span>Subtotal</span>
             <span className="font-mono tabular-nums">{formatINR(snap.financials.subtotalPaise)}</span>
           </div>
+          {snap.financials.discountPaise > 0 && (
+            <div className="flex justify-between text-emerald-700">
+              <span>
+                {snap.financials.promotion?.code
+                  ? `Discount (${snap.financials.promotion.code})`
+                  : 'Discount'}
+              </span>
+              <span className="font-mono tabular-nums">
+                −{formatINR(snap.financials.discountPaise)}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>Tax ({snap.financials.taxRatePercent}%)</span>
             <span className="font-mono tabular-nums">{formatINR(snap.financials.taxPaise)}</span>
