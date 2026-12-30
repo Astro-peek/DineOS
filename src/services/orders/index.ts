@@ -43,6 +43,14 @@ import {
   type PaymentStatus,
 } from '@/services/orders/logic';
 import { ensureReceiptForOrder } from '@/services/receipts';
+import {
+  ItemVoidError,
+  orderItemVoidRequestSchema,
+  planOrderItemVoid,
+  reconcilePaymentsAfterVoid,
+  type ComputedItemVoidPlan,
+  type RecipeIngredientShare,
+} from '@/services/orders/item-voids';
 import { calculateConfigurableOrderPricing } from '@/services/orders/pricing-rules';
 import { estimateOrderPreparation } from '@/services/orders/preparation-estimate';
 import { getMenuAvailability } from '@/services/menu/availability';
@@ -52,9 +60,12 @@ import type {
   DbMenuItemRow,
   DbOrderIdempotencyKeyRow,
   DbOrderItemRow,
+  DbOrderItemVoidRow,
   DbOrderRow,
   DbOrderStatusHistoryRow,
   DbPaymentRow,
+  DbRecipeIngredientRow,
+  DbRecipeRow,
   DbRestaurantRow,
   DbRestaurantTableRow,
   DbTableSessionParticipantRow,
@@ -1261,5 +1272,212 @@ export async function getFloorOverview(restaurantId: string) {
     tables: enrichedTables,
     orders: enrichedOrders,
     alerts: floorAlerts,
+  };
+}
+
+export interface VoidOrderItemRpcResult {
+  duplicate: boolean;
+  voidId: string;
+  orderItemId: string;
+  actorRole?: string;
+  quantityVoided: number;
+  nextVoidedQuantity: number;
+  nextItemStatus: 'ACTIVE' | 'PARTIALLY_VOIDED' | 'VOIDED';
+  allItemsVoided?: boolean;
+  inventoryRestored: boolean;
+  restoredIngredientCount?: number;
+  subtotalPaise?: number;
+  discountAmountPaise?: number;
+  taxAmountPaise?: number;
+  serviceChargePaise?: number;
+  totalAmountPaise?: number;
+  parentOrderStatus: OrderStatus;
+  parentOrderStatusTransitioned: boolean;
+}
+
+export interface VoidOrderItemResult {
+  voided: ComputedItemVoidPlan & {
+    voidId: string;
+    inventoryRestored: boolean;
+    restoredIngredientCount: number;
+  };
+  duplicate: boolean;
+}
+
+export async function voidOrderItem(
+  actor: Pick<ActiveMembershipContext, 'userId' | 'restaurantId' | 'role'>,
+  orderId: string,
+  itemId: string,
+  rawInput: unknown
+): Promise<VoidOrderItemResult> {
+  const parsed = orderItemVoidRequestSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new ItemVoidError(parsed.error.issues[0]?.message || 'Invalid void request.', 400);
+  }
+
+  const db = requireSupabaseDb();
+  const order = unwrapMaybe(
+    await db
+      .from('orders')
+      .select('*')
+      .eq('id', orderId)
+      .eq('restaurant_id', actor.restaurantId)
+      .maybeSingle<DbOrderRow>(),
+    'getOrderForVoid'
+  );
+  if (!order) {
+    throw new ItemVoidError('Order not found.', 404);
+  }
+
+  const [itemsRes, restaurantRes, voidsRes, paymentsRes] = await Promise.all([
+    db
+      .from('order_items')
+      .select('*')
+      .eq('order_id', order.id)
+      .eq('restaurant_id', actor.restaurantId),
+    db
+      .from('restaurants')
+      .select('id, tax_config')
+      .eq('id', actor.restaurantId)
+      .maybeSingle<Pick<DbRestaurantRow, 'id' | 'tax_config'>>(),
+    db
+      .from('order_item_voids')
+      .select('*')
+      .eq('order_id', order.id)
+      .eq('restaurant_id', actor.restaurantId),
+    db
+      .from('payments')
+      .select('id, amount_paise, refunded_amount_paise, status, split_participant_id')
+      .eq('order_id', order.id)
+      .eq('restaurant_id', actor.restaurantId),
+  ]);
+
+  const allOrderItems = unwrapList(itemsRes, 'listOrderItemsForVoid') as DbOrderItemRow[];
+  const targetItem = allOrderItems.find((item) => item.id === itemId);
+  if (!targetItem) {
+    throw new ItemVoidError('Order item not found.', 404);
+  }
+
+  const existingVoids = unwrapList(voidsRes, 'listOrderItemVoids') as DbOrderItemVoidRow[];
+  const payments = unwrapList(paymentsRes, 'listPaymentsForVoid') as Pick<
+    DbPaymentRow,
+    'id' | 'amount_paise' | 'refunded_amount_paise' | 'status' | 'split_participant_id'
+  >[];
+
+  const settledPaidPaise = payments
+    .filter((p) => p.status === 'SUCCESS' || p.status === 'PARTIALLY_REFUNDED')
+    .reduce((sum, p) => sum + Math.max(0, p.amount_paise - (p.refunded_amount_paise ?? 0)), 0);
+  const hasSplitPayments = payments.some((p) => p.split_participant_id !== null);
+
+  let recipeIngredients: RecipeIngredientShare[] = [];
+  if (order.inventory_deducted_at && targetItem.menu_item_id) {
+    const recipe = unwrapMaybe(
+      await db
+        .from('recipes')
+        .select('id')
+        .eq('restaurant_id', actor.restaurantId)
+        .eq('menu_item_id', targetItem.menu_item_id)
+        .maybeSingle<Pick<DbRecipeRow, 'id'>>(),
+      'getRecipeForVoid'
+    );
+    if (recipe) {
+      const rows = unwrapList(
+        await db
+          .from('recipe_ingredients')
+          .select('ingredient_id, quantity_required')
+          .eq('restaurant_id', actor.restaurantId)
+          .eq('recipe_id', recipe.id),
+        'listRecipeIngredientsForVoid'
+      ) as Pick<DbRecipeIngredientRow, 'ingredient_id' | 'quantity_required'>[];
+      recipeIngredients = rows.map((row) => ({
+        ingredientId: row.ingredient_id,
+        quantityPerUnit: Number(row.quantity_required),
+      }));
+    }
+  }
+
+  const restaurant = unwrapMaybe(restaurantRes, 'getRestaurantTaxConfigForVoid');
+  const taxConfig = restaurant?.tax_config ?? {
+    taxRatePercent: 0,
+    serviceChargePercent: 0,
+    pricesIncludeTax: false,
+  };
+
+  const plan = planOrderItemVoid({
+    actorRestaurantId: actor.restaurantId,
+    actorRole: actor.role,
+    order,
+    targetItem,
+    allOrderItems,
+    existingVoids,
+    taxConfig,
+    settledPaidPaise,
+    hasSplitPayments,
+    recipeIngredients,
+    request: parsed.data,
+  });
+
+  if (plan.duplicate) {
+    return {
+      duplicate: true,
+      voided: {
+        ...plan,
+        voidId: plan.existingVoid?.id ?? '',
+        inventoryRestored: Boolean(plan.existingVoid?.inventory_restored),
+        restoredIngredientCount: 0,
+      },
+    };
+  }
+
+  // Execute the entire void atomically inside Postgres (service_role-restricted, verifies
+  // active OWNER/MANAGER membership directly in restaurant_members, row-locks order +
+  // order_items, restores inventory idempotently, inserts order_item_voids, recalculates
+  // order totals from the latest locked items, and cancels the order when all items are voided).
+  const rpcResult = unwrapData<VoidOrderItemRpcResult>(
+    await db.rpc('rpc_void_order_item', {
+      p_restaurant_id: actor.restaurantId,
+      p_order_id: order.id,
+      p_order_item_id: targetItem.id,
+      p_actor_user_id: actor.userId,
+      p_quantity_voided: plan.quantityVoided,
+      p_reason: parsed.data.reason,
+      p_idempotency_key: parsed.data.idempotencyKey,
+      p_manager_override: Boolean(parsed.data.managerOverride),
+    }),
+    'rpc_void_order_item'
+  );
+
+  const pricing =
+    rpcResult.totalAmountPaise !== undefined
+      ? {
+          subtotalPaise: rpcResult.subtotalPaise ?? plan.pricing.subtotalPaise,
+          discountAmountPaise: rpcResult.discountAmountPaise ?? plan.pricing.discountAmountPaise,
+          taxAmountPaise: rpcResult.taxAmountPaise ?? plan.pricing.taxAmountPaise,
+          serviceChargePaise: rpcResult.serviceChargePaise ?? plan.pricing.serviceChargePaise,
+          totalAmountPaise: rpcResult.totalAmountPaise,
+        }
+      : plan.pricing;
+
+  const paymentReconciliation = reconcilePaymentsAfterVoid({
+    settledPaidPaise,
+    newTotalPaise: pricing.totalAmountPaise,
+    hasSplitPayments,
+  });
+
+  return {
+    duplicate: Boolean(rpcResult.duplicate),
+    voided: {
+      ...plan,
+      pricing,
+      paymentReconciliation,
+      voidId: rpcResult.voidId,
+      nextVoidedQuantity: rpcResult.nextVoidedQuantity,
+      nextItemStatus: rpcResult.nextItemStatus,
+      allItemsVoided: rpcResult.allItemsVoided ?? plan.allItemsVoided,
+      parentOrderStatus: rpcResult.parentOrderStatus,
+      parentOrderStatusTransitioned: rpcResult.parentOrderStatusTransitioned,
+      inventoryRestored: Boolean(rpcResult.inventoryRestored),
+      restoredIngredientCount: rpcResult.restoredIngredientCount ?? 0,
+    },
   };
 }

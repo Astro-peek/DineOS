@@ -273,13 +273,24 @@ export function mapOrder(row: DbOrderRow): OrderModel {
 }
 
 export function mapOrderItem(row: DbOrderItemRow): OrderItemModel {
+  const quantity = Number(row.quantity);
+  const voidedQuantity = Math.max(0, Math.min(quantity, Number(row.voided_quantity ?? 0)));
+  const voidStatus =
+    row.void_status ??
+    (voidedQuantity <= 0
+      ? 'ACTIVE'
+      : voidedQuantity >= quantity
+      ? 'VOIDED'
+      : 'PARTIALLY_VOIDED');
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
     orderId: row.order_id,
     menuItemId: row.menu_item_id,
     itemNameSnapshot: row.item_name_snapshot,
-    quantity: Number(row.quantity),
+    quantity,
+    voidedQuantity,
+    voidStatus,
     unitPriceSnapshotPaise: Number(row.unit_price_snapshot_paise),
     customizationSnapshot: Array.isArray(row.customization_snapshot)
       ? row.customization_snapshot
