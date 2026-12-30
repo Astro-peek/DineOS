@@ -264,6 +264,16 @@ BEGIN
       RETURNING id INTO v_inserted_mv_id;
 
       IF v_inserted_mv_id IS NOT NULL THEN
+        IF to_regprocedure('public.internal_apply_inventory_batch_delta(uuid,uuid,uuid,numeric,text,jsonb)') IS NOT NULL THEN
+          PERFORM public.internal_apply_inventory_batch_delta(
+            p_restaurant_id,
+            v_ing.ingredient_id,
+            v_inserted_mv_id,
+            v_restore_qty,
+            'LEGACY_RESTORE',
+            '{}'::jsonb
+          );
+        END IF;
         UPDATE public.inventory
         SET current_quantity = v_next_qty, updated_at = NOW()
         WHERE id = v_inv.id;
