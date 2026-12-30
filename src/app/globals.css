@@ -92,7 +92,7 @@ body {
 .hero-actions { display:flex; align-items:center; flex-wrap:wrap; gap:23px; margin-top:30px; }
 .text-link,.underlined-link { display:inline-flex; align-items:center; gap:8px; color:var(--green); font-size:11px; font-weight:650; }
 .text-link svg,.underlined-link svg { transition:transform .2s; }
-.text-link:hover svg,.underlined-link:hover svg { transform:translate(3px,-3px); }
+.text-link:hover svg,.underlined-link:hover svg { transform:translateX(3px); }
 .hero-proof { display:flex; align-items:center; gap:13px; margin-top:49px; }
 .proof-avatars { display:flex; padding-left:3px; }
 .proof-avatars span { width:27px; height:27px; display:grid; place-items:center; margin-left:-4px; border:2px solid var(--paper-light); border-radius:50%; background:#d6dfd1; color:#344b39; font-family:Georgia,serif; font-size:10px; }
@@ -234,7 +234,7 @@ body {
 .role-name p { margin:0; color:#858a7e; font-size:10px; }
 .role-features { color:#7d8478; font-size:9px; }
 .role-arrow { color:#9da294; transition:transform .2s; }
-.role-row:hover .role-arrow { color:var(--clay); transform:translate(3px,-3px); }
+.role-row:hover .role-arrow { color:var(--clay); transform:translateX(3px); }
 .trust-section { display:grid; grid-template-columns:.9fr 1.1fr; gap:95px; padding:85px 0 120px; border-top:1px solid var(--line); }
 .trust-copy h2 { font-size:clamp(38px,4.4vw,56px); }
 .trust-copy>p { max-width:370px; margin-top:20px; }
