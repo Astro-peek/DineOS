@@ -573,3 +573,85 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .auth-step-enter { animation: none; }
 }
+
+
+/* Landing page refinement: quieter role rows and more considered platform modules. */
+.roles-section {
+  padding-bottom: 52px;
+}
+.role-row {
+  transition: background-color 420ms cubic-bezier(.2,.7,.2,1);
+}
+.role-row:hover {
+  padding: 0;
+  background: rgba(255,255,255,.28);
+}
+@media (max-width:760px) {
+  .roles-section { padding-bottom: 42px; }
+}
+
+/* Give each platform module its own visual character without turning the grid into a set of loud cards. */
+.module-card {
+  min-height: 320px;
+  border-color: rgba(43,58,45,.13);
+  transition:
+    transform 520ms cubic-bezier(.2,.7,.2,1),
+    box-shadow 520ms cubic-bezier(.2,.7,.2,1),
+    border-color 520ms cubic-bezier(.2,.7,.2,1);
+}
+.module-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 9px 22px rgba(40,59,44,.07);
+  border-color: rgba(43,58,45,.2);
+}
+.module-sage {
+  background: #e7eadf;
+  border-top: 2px solid #82947b;
+}
+.module-clay {
+  background: #eee1d8;
+  border-top: 2px solid #c17b5d;
+}
+.module-butter {
+  background: #efecdf;
+  border-top: 2px solid #b3a36f;
+}
+.module-ink {
+  background: #263b30;
+  border-color: #263b30;
+  border-top: 2px solid #a6b79b;
+}
+.module-ink .module-card-top,
+.module-ink .module-card-bottom {
+  color: #a9b7a7;
+}
+.module-ink .module-card-top svg,
+.module-ink h3 {
+  color: #f0eee4;
+}
+.module-ink > p {
+  color: #c1cabc;
+}
+.module-ink .module-tags span {
+  border-color: #d9e2d333;
+  color: #d1dacd;
+}
+.module-ink .module-marker {
+  color: #d1dacd;
+}
+.module-marker {
+  transition: background-color 420ms cubic-bezier(.2,.7,.2,1);
+}
+.module-card:hover .module-marker {
+  transform: none;
+}
+@media (max-width:1050px) {
+  .module-card { min-height: 285px; }
+}
+@media (max-width:760px) {
+  .module-card { min-height: 280px; }
+  .module-card:hover { transform: none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .module-card, .role-row, .module-marker { transition: none; }
+}
