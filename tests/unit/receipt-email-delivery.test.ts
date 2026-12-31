@@ -589,6 +589,12 @@ describe('Customer receipt email delivery service', () => {
     mocks.requireSupabaseDb.mockReturnValue(fake.db);
     mocks.sendMail.mockResolvedValue({ messageId: '<msg-recovered@example.com>' });
 
+    const activeStatus = await getCustomerReceiptEmailStatus(ORDER_ID, verifiedUser, {
+      nowMs: baseNow,
+    });
+    expect(activeStatus.hasActivePending).toBe(true);
+    expect(activeStatus.canSend).toBe(false);
+
     const dedup = await sendCustomerReceiptEmail({
       orderId: ORDER_ID,
       user: verifiedUser,
@@ -599,12 +605,19 @@ describe('Customer receipt email delivery service', () => {
     expect(dedup.delivery.status).toBe('PENDING');
     expect(mocks.sendMail).not.toHaveBeenCalled();
 
+    const staleTime = baseNow + (STALE_PENDING_TIMEOUT_SECONDS + 5) * 1000;
+    const staleStatus = await getCustomerReceiptEmailStatus(ORDER_ID, verifiedUser, {
+      nowMs: staleTime,
+    });
+    expect(staleStatus.hasActivePending).toBe(false);
+    expect(staleStatus.canSend).toBe(true);
+
     // After stale timeout, previous pending row is marked FAILED and a new attempt sends.
     const recovered = await sendCustomerReceiptEmail({
       orderId: ORDER_ID,
       user: verifiedUser,
       idempotencyKey: 'new-key-0003',
-      nowMs: baseNow + (STALE_PENDING_TIMEOUT_SECONDS + 5) * 1000,
+      nowMs: staleTime,
     });
     expect(recovered.delivery.status).toBe('SENT');
     expect(fake.deliveries[0].status).toBe('FAILED');

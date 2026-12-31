@@ -35,6 +35,7 @@ export interface CustomerReceiptEmailStatus {
   ineligibleReason: string | null;
   verifiedEmail: boolean;
   verifiedEmailMasked: string | null;
+  hasActivePending: boolean;
   canSend: boolean;
   cooldownRemainingSeconds: number;
   latestDelivery: ReceiptEmailDeliveryRecord | null;
@@ -187,6 +188,7 @@ export async function getCustomerReceiptEmailStatus(
     ineligibleReason,
     verifiedEmail: verified,
     verifiedEmailMasked,
+    hasActivePending,
     canSend: eligible && verified && !hasActivePending && cooldownRemainingSeconds === 0,
     cooldownRemainingSeconds,
     latestDelivery: deliveries[0] ?? null,

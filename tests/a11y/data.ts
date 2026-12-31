@@ -167,6 +167,7 @@ export const api: Record<string, unknown> = {
     ineligibleReason: null,
     verifiedEmail: true,
     verifiedEmailMasked: 'd***r@example.com',
+    hasActivePending: false,
     canSend: true,
     cooldownRemainingSeconds: 0,
     latestDelivery: null,

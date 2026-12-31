@@ -14,6 +14,7 @@ interface ReceiptEmailStatusPayload {
   ineligibleReason: string | null;
   verifiedEmail: boolean;
   verifiedEmailMasked: string | null;
+  hasActivePending?: boolean;
   canSend: boolean;
   cooldownRemainingSeconds: number;
   latestDelivery: ReceiptEmailDeliveryRecord | null;
@@ -23,7 +24,10 @@ interface ReceiptEmailStatusPayload {
 export interface ReceiptEmailCardProps {
   orderId: string;
   restaurantId?: string;
+  pollIntervalMs?: number;
 }
+
+const MAX_PENDING_POLL_ATTEMPTS = 45;
 
 function makeIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -32,7 +36,7 @@ function makeIdempotencyKey(): string {
   return `rcpt-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProps) {
+export function ReceiptEmailCard({ orderId, restaurantId, pollIntervalMs = 3000 }: ReceiptEmailCardProps) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
@@ -106,6 +110,82 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
     };
   }, [endpoint, orderId, query]);
 
+  const shouldPollPending =
+    !sending &&
+    status !== null &&
+    status.latestDelivery?.status === 'PENDING' &&
+    status.hasActivePending !== false &&
+    !status.canSend;
+
+  useEffect(() => {
+    if (!shouldPollPending || !orderId) return;
+    let cancelled = false;
+    let attempts = 0;
+
+    const timer = setInterval(() => {
+      if (cancelled) return;
+      attempts += 1;
+      if (attempts > MAX_PENDING_POLL_ATTEMPTS) {
+        clearInterval(timer);
+        setStatus((prev) =>
+          prev && prev.latestDelivery?.status === 'PENDING'
+            ? {
+                ...prev,
+                hasActivePending: false,
+                canSend: prev.eligible && prev.verifiedEmail && prev.cooldownRemainingSeconds === 0,
+              }
+            : prev
+        );
+        return;
+      }
+
+      fetch(`${endpoint}${query}`, { cache: 'no-store' })
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.status === 401) {
+            clearInterval(timer);
+            setAuthRequired(true);
+            return;
+          }
+          if (!res.ok) return;
+          const json = (await res.json().catch(() => null)) as ReceiptEmailStatusPayload | null;
+          if (cancelled || !json) return;
+
+          setStatus(json);
+          const nextLatest = json.latestDelivery;
+          const stillPending =
+            nextLatest?.status === 'PENDING' &&
+            json.hasActivePending !== false &&
+            !json.canSend;
+
+          if (!stillPending) {
+            clearInterval(timer);
+            if (nextLatest?.status === 'SENT') {
+              setActionError('');
+              setRetryable(false);
+              toast({
+                title: nextLatest.isResend
+                  ? 'Receipt resent to your email.'
+                  : 'Receipt sent to your email.',
+                kind: 'success',
+              });
+            } else if (nextLatest?.status === 'FAILED') {
+              setActionError(nextLatest.failureMessage || 'Could not send receipt email.');
+              setRetryable(nextLatest.retryable);
+            }
+          }
+        })
+        .catch(() => {
+          // Transient polling error; retry on the next tick.
+        });
+    }, pollIntervalMs);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [endpoint, orderId, pollIntervalMs, query, shouldPollPending, toast]);
+
   useEffect(() => {
     if (!status || status.cooldownRemainingSeconds <= 0) return;
     const timer = setInterval(() => {
@@ -118,7 +198,7 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
           canSend:
             prev.eligible &&
             prev.verifiedEmail &&
-            prev.latestDelivery?.status !== 'PENDING' &&
+            !(prev.latestDelivery?.status === 'PENDING' && prev.hasActivePending !== false) &&
             nextCooldown === 0,
         };
       });
@@ -163,6 +243,7 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
                 ...prev,
                 latestDelivery: delivery,
                 deliveries: [delivery, ...prev.deliveries.filter((d) => d.id !== delivery.id)],
+                hasActivePending: false,
                 cooldownRemainingSeconds: 0,
                 canSend: prev.eligible && prev.verifiedEmail,
               }
@@ -194,6 +275,7 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
                 verifiedEmailMasked: json.verifiedEmailMasked ?? prev.verifiedEmailMasked,
                 latestDelivery: delivery,
                 deliveries: [delivery, ...prev.deliveries.filter((d) => d.id !== delivery.id)],
+                hasActivePending: delivery.status === 'PENDING',
                 cooldownRemainingSeconds: nextCooldown,
                 canSend:
                   prev.eligible &&
@@ -262,14 +344,21 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
 
   const latest = status.latestDelivery;
   const hasSent = latest?.status === 'SENT' || status.deliveries.some((d) => d.status === 'SENT');
-  const isPending = sending || latest?.status === 'PENDING';
-  const showFailure = Boolean(actionError || latest?.status === 'FAILED');
-  const failureText = actionError || latest?.failureMessage || '';
+  const isStalePending =
+    !sending &&
+    latest?.status === 'PENDING' &&
+    (status.hasActivePending === false || status.canSend);
+  const isActivePending = sending || (latest?.status === 'PENDING' && !isStalePending);
+  const showFailure = Boolean(actionError || latest?.status === 'FAILED' || isStalePending);
+  const failureText =
+    actionError ||
+    latest?.failureMessage ||
+    (isStalePending ? 'The previous receipt email attempt timed out. You can retry now.' : '');
   const cooldown = status.cooldownRemainingSeconds;
-  const buttonDisabled = isPending || !status.eligible || !status.verifiedEmail || cooldown > 0;
-  const buttonLabel = isPending
+  const buttonDisabled = isActivePending || !status.eligible || !status.verifiedEmail || cooldown > 0;
+  const buttonLabel = isActivePending
     ? 'Sending receipt...'
-    : latest?.status === 'FAILED' || (actionError && retryable)
+    : latest?.status === 'FAILED' || isStalePending || (actionError && retryable)
     ? 'Retry email'
     : hasSent
     ? 'Resend receipt'
@@ -283,8 +372,11 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
           <h2 className="text-sm font-semibold text-[#171717]">Email receipt</h2>
         </div>
         {latest?.status === 'SENT' && <Badge tone="green">Receipt emailed</Badge>}
-        {isPending && <Badge tone="blue">Sending</Badge>}
-        {!isPending && latest?.status === 'FAILED' && <Badge tone="amber">Delivery failed</Badge>}
+        {isActivePending && <Badge tone="blue">Sending</Badge>}
+        {!isActivePending && isStalePending && <Badge tone="amber">Timed out</Badge>}
+        {!isActivePending && !isStalePending && latest?.status === 'FAILED' && (
+          <Badge tone="amber">Delivery failed</Badge>
+        )}
       </div>
 
       {!status.verifiedEmail ? (
@@ -318,14 +410,14 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
         </div>
       )}
 
-      {isPending && (
+      {isActivePending && (
         <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
           <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
           <span>Sending receipt email. Please wait...</span>
         </div>
       )}
 
-      {showFailure && !isPending && (
+      {showFailure && !isActivePending && (
         <div
           className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
           role="alert"
@@ -339,7 +431,7 @@ export function ReceiptEmailCard({ orderId, restaurantId }: ReceiptEmailCardProp
         <Button
           size="sm"
           variant={hasSent && !showFailure ? 'outline' : 'primary'}
-          loading={isPending}
+          loading={isActivePending}
           disabled={buttonDisabled}
           onClick={() => void handleSend()}
         >
