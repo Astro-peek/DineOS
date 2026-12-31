@@ -79,6 +79,7 @@ GET tables|List restaurant tables|—|tables, restaurantSlug|auto
 POST tables|Create table|createTable|{table} (201)|auto
 PATCH tables/[tableId]|Update table|updateTable|{table}|auto
 POST tables/[tableId]/regenerate-qr|Regenerate table QR|tableId|{table}|auto
+POST tables/[tableId]/revoke-qr|Revoke table QR|tableId|{table}|auto
 GET tables/[tableId]/qr|Download table QR|format=svg or png (default png)|SVG or PNG file|auto
 GET tables/qr-bundle|Download QR bundle|format=pdf or zip|PDF or ZIP file|auto
 GET restaurants/settings|Read restaurant settings|—|{restaurant}|auto

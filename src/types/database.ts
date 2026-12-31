@@ -257,7 +257,11 @@ export interface DbRestaurantTableRow {
   table_number: string;
   section: string | null;
   capacity: number;
-  qr_token: string;
+  qr_token: string | null;
+  qr_rotated_at?: string | null;
+  qr_rotated_by?: string | null;
+  qr_revoked_at?: string | null;
+  qr_revoked_by?: string | null;
   is_active: boolean;
   assigned_waiter_id: string | null;
   created_at: string;
@@ -807,7 +811,11 @@ export interface RestaurantTableModel {
   tableNumber: string;
   section: string | null;
   capacity: number;
-  qrToken: string;
+  qrToken: string | null;
+  qrRotatedAt: string | null;
+  qrRotatedBy: string | null;
+  qrRevokedAt: string | null;
+  qrRevokedBy: string | null;
   isActive: boolean;
   assignedWaiterId: string | null;
   createdAt: string;
