@@ -1186,10 +1186,27 @@ export async function getFloorOverview(restaurantId: string) {
     unwrapList(
       await db
         .from('restaurant_tables')
-        .select('*')
+        .select(
+          'id, restaurant_id, table_number, section, capacity, is_active, assigned_waiter_id, created_at, updated_at'
+        )
         .eq('restaurant_id', restaurantId)
         .order('table_number', { ascending: true })
-        .returns<DbRestaurantTableRow[]>(),
+        .returns<
+          Array<
+            Pick<
+              DbRestaurantTableRow,
+              | 'id'
+              | 'restaurant_id'
+              | 'table_number'
+              | 'section'
+              | 'capacity'
+              | 'is_active'
+              | 'assigned_waiter_id'
+              | 'created_at'
+              | 'updated_at'
+            >
+          >
+        >(),
       'floorTables'
     ),
     unwrapList(
@@ -1204,7 +1221,18 @@ export async function getFloorOverview(restaurantId: string) {
     listFloorAlerts(restaurantId, false),
   ]);
 
-  const tables = tableRows.map(mapTable);
+  // Explicitly omit qr_token/qrToken (and QR lifecycle metadata) from floor overview responses.
+  const tables = tableRows.map((row) => ({
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    tableNumber: row.table_number,
+    section: row.section,
+    capacity: Number(row.capacity),
+    isActive: row.is_active,
+    assignedWaiterId: row.assigned_waiter_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
   const activeSessions = activeSessionRows.map(mapTableSession);
   const sessionIds = activeSessions.map((s) => s.id);
 
